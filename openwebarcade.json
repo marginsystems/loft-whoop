@@ -1,0 +1,17 @@
+{
+  "title": "Loft Whoop",
+  "summary": "Fly a 65mm Tiny-Whoop FPV drone at 60fps through a Cycles-baked sunlit loft — chase ghost laps or chain Acro power-loops and tight gaps.",
+  "description": "LOFT WHOOP puts you behind the 116-degree wide-angle lens of a 65mm brushless Tiny-Whoop micro-drone inside a sunlit multi-zone European designer loft baked with Blender Cycles global illumination.\n\nChoose between three instant-action modes and two race circuits:\n- GATE ATTACK (Track 1: Grand Loft 12G & Track 2: Micro Slalom 8G): Tear through a flowing 12-gate loft circuit or a tight 8-gate low-altitude slalom under dining tables, through an open oak shelf archway, over a timber mezzanine balcony, and around a crystal chandelier while chasing a glowing 3D Ghost Rival drone ribbon with live split deltas and engraved Bronze/Silver/Gold/Ace medals.\n- FREESTYLE 60S: Flip into unlocked Full Acro rates (or stay in Angle Assist) to chain Power Loops, Barrel Rolls, Split-S dives, registered micro-gaps, and continuous DANGER CLOSE obstacle skims up to an 8x combo multiplier.\n- FREE FLIGHT: Cruise the sunlit loft, dial in camera uptilt, and practice tight gaps at your own pace.\n\nSwitch seamlessly between Angle Assist (instant keyboard + mouse flow) and Full Acro (plus Mode 2 Web Gamepad support), toggle crystal-clear HD Digital or nostalgic 5.8GHz Analog DVR optics, and hear authentic procedural 4-motor brushless audio react to every punch-out and duct-guard bounce.",
+  "developer": "Margin Systems",
+  "developer_url": "https://github.com/marginsystems",
+  "source_url": "https://github.com/marginsystems/loft-whoop",
+  "license_url": "https://github.com/marginsystems/loft-whoop/blob/main/LICENSE",
+  "contact_email": "contact@mergestorm.ai",
+  "engine": "three-js",
+  "genre": "racing",
+  "license": "mit",
+  "cover": "cover.jpg",
+  "controls": "WASD pitch/roll, Mouse or Q/E/Arrows yaw, Space/Shift throttle, Tab Angle/Acro, V HD/DVR optics, G prop guards, T/F Turtle Mode, R reset, M mute, P/Esc pause. Supports Mode 2 Web Gamepad.",
+  "rights_confirmed": true,
+  "policy_confirmed": true
+}

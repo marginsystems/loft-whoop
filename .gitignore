@@ -1,0 +1,7 @@
+node_modules/
+dist/
+assets_raw/
+qa_shots/
+blender/previews/
+.DS_Store
+*.log

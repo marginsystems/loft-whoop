@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>LOFT WHOOP — 65mm Sunlit Loft FPV</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2314110c'/%3E%3Ccircle cx='10' cy='10' r='5' fill='none' stroke='%23ffba42' stroke-width='2.4'/%3E%3Ccircle cx='22' cy='10' r='5' fill='none' stroke='%23ffba42' stroke-width='2.4'/%3E%3Ccircle cx='10' cy='22' r='5' fill='none' stroke='%235ce6ff' stroke-width='2.4'/%3E%3Ccircle cx='22' cy='22' r='5' fill='none' stroke='%235ce6ff' stroke-width='2.4'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <canvas id="viewport"></canvas>
+
+    <!-- Title Screen Overlay (Floats cleanly over live Cycles-lit loft beauty fly-through) -->
+    <div id="title-overlay">
+      <div class="title-top-bar">
+        <span class="osd-tag">CYCLES GI · 65MM BRUSHLESS</span>
+        <span class="osd-tag" id="title-pb-tag">PAR 00:28.500</span>
+      </div>
+
+      <div class="title-center">
+        <h1 class="title-logo">LOFT WHOOP</h1>
+        <p class="title-sub">INDOOR MICRO-DRONE RACING &amp; FREESTYLE STUNTS</p>
+
+        <div class="mode-selector" role="tablist" aria-label="Flight Mode">
+          <button class="mode-pill active" data-mode="gate-attack">GATE ATTACK</button>
+          <button class="mode-pill" data-mode="freestyle">FREESTYLE 60S</button>
+          <button class="mode-pill" data-mode="free-flight">FREE FLIGHT</button>
+        </div>
+
+        <div class="track-selector" id="title-track-selector" role="tablist" aria-label="Race Circuit">
+          <button class="track-pill active" data-track="grand-loft">TRACK 1 · GRAND LOFT (12G · 28S PAR)</button>
+          <button class="track-pill" data-track="micro-slalom">TRACK 2 · MICRO SLALOM (8G · 16S PAR)</button>
+        </div>
+
+        <button id="arm-btn" class="arm-btn" disabled>LOADING CYCLES LOFT...</button>
+        <div class="load-track" id="load-track">
+          <div class="load-fill" id="load-fill"></div>
+        </div>
+      </div>
+
+      <div class="title-controls-bar">
+        <span><b>W A S D</b> PITCH / ROLL</span>
+        <span><b>Q E / MOUSE</b> YAW</span>
+        <span><b>SPACE / SHIFT</b> THROTTLE</span>
+        <span><b>TAB</b> ANGLE / ACRO</span>
+        <span><b>V</b> HD / DVR</span>
+        <span><b>G</b> GUARDS</span>
+        <span><b>GAMEPAD</b> MODE 2</span>
+      </div>
+    </div>
+
+    <!-- Native Betaflight / DJI FPV Goggle OSD -->
+    <div id="osd" class="hidden">
+      <!-- Top-Center Race / Freestyle Telemetry -->
+      <div class="osd-top-center">
+        <div class="osd-mode-row">
+          <span id="osd-mode-label">GRAND LOFT</span>
+          <span class="osd-sep">·</span>
+          <span id="osd-progress">GATE 01/12</span>
+        </div>
+        <div class="osd-timer-row">
+          <span id="osd-timer">00:00.000</span>
+          <span id="osd-delta" class="osd-delta hidden">-0.00s</span>
+        </div>
+        <div class="osd-sub-row" id="osd-sub-row">LAP 1 · GOLD PAR 00:28.500</div>
+      </div>
+
+      <!-- Top-Left Minimal Status / REC dot in DVR -->
+      <div class="osd-top-left">
+        <div id="osd-rec" class="osd-rec hidden"><span class="rec-dot"></span>DVR REC</div>
+        <div id="osd-best" class="osd-mini">PAR 00:28.500</div>
+      </div>
+
+      <!-- Top-Right Next Gate Name / Combo Timer -->
+      <div class="osd-top-right">
+        <div id="osd-target-label" class="osd-mini">NEXT: SALON LAUNCH</div>
+        <div id="osd-combo-bar-wrap" class="osd-combo-wrap hidden">
+          <span id="osd-mult-badge">×1</span>
+          <div class="osd-combo-track"><div id="osd-combo-fill"></div></div>
+        </div>
+      </div>
+
+      <!-- Engraved Lap Complete Celebration Banner (non-blocking for seamless hotlaps!) -->
+      <div id="lap-celebration" class="lap-celebration hidden">
+        <div class="medal-emblem" id="lap-medal-emblem">GOLD</div>
+        <div class="lap-cel-info">
+          <div class="lap-cel-head">
+            <span id="lap-cel-title">LAP COMPLETE</span>
+            <span class="score-rec-badge">SCORE RECORDED</span>
+          </div>
+          <div class="lap-cel-time" id="lap-cel-time">00:27.410 <span class="lap-cel-delta ahead">-1.09s</span></div>
+          <div class="lap-cel-meta" id="lap-cel-meta">BEST SPLIT: DINING UNDERPASS -0.42s · [R] INSTANT HOTLAP</div>
+        </div>
+      </div>
+
+      <!-- Center FPV Crosshair + Dynamic SVG Artificial Horizon -->
+      <div class="osd-center">
+        <svg id="horizon-svg" viewBox="-120 -120 240 240" width="220" height="220" aria-hidden="true">
+          <g id="horizon-group">
+            <line x1="-68" y1="0" x2="-26" y2="0" class="ah-line" />
+            <line x1="26" y1="0" x2="68" y2="0" class="ah-line" />
+            <line x1="-68" y1="0" x2="-68" y2="7" class="ah-line" />
+            <line x1="68" y1="0" x2="68" y2="7" class="ah-line" />
+            <line x1="-34" y1="-26" x2="-16" y2="-26" class="ah-tick" />
+            <line x1="16" y1="-26" x2="34" y2="-26" class="ah-tick" />
+            <line x1="-34" y1="26" x2="-16" y2="26" class="ah-tick" />
+            <line x1="16" y1="26" x2="34" y2="26" class="ah-tick" />
+          </g>
+          <!-- Static center boresight crosshair -->
+          <line x1="-10" y1="0" x2="-4" y2="0" class="ch-line" />
+          <line x1="4" y1="0" x2="10" y2="0" class="ch-line" />
+          <line x1="0" y1="-10" x2="0" y2="-4" class="ch-line" />
+          <line x1="0" y1="4" x2="0" y2="10" class="ch-line" />
+          <circle cx="0" cy="0" r="1.4" class="ch-dot" />
+        </svg>
+
+        <div id="osd-danger" class="osd-danger hidden">DANGER CLOSE ×2</div>
+        <div id="osd-callout" class="osd-callout hidden">POWER LOOP +450</div>
+        <div id="osd-turtle-warn" class="osd-warn hidden">INVERTED · PRESS [T] TURTLE MODE</div>
+      </div>
+
+      <!-- Bottom-Left Battery Voltage, Flight Mode, Feed Mode -->
+      <div class="osd-bottom-left">
+        <div class="osd-batt-row">
+          <span id="osd-batt">1S 4.22V</span>
+          <span class="osd-badge" id="osd-flight-badge">ANGLE</span>
+          <span class="osd-badge" id="osd-feed-badge">HD</span>
+        </div>
+        <div class="osd-mini" id="osd-armed-line">ARMED · CAM 25° · [P] MENU</div>
+      </div>
+
+      <!-- Bottom-Right Throttle Bar & Airspeed -->
+      <div class="osd-bottom-right">
+        <div class="osd-speed-col">
+          <div id="osd-speed">00 <span class="osd-unit">KM/H</span></div>
+          <div id="osd-alt" class="osd-mini">ALT 0.1M · THR 31%</div>
+        </div>
+        <div class="thr-bar-track">
+          <div class="thr-bar-fill" id="osd-thr-fill"></div>
+        </div>
+      </div>
+
+      <!-- Compact Bottom-Center Key Reminders -->
+      <div class="osd-bottom-center" id="osd-key-strip">
+        [TAB] ACRO &nbsp; [V] DVR &nbsp; [G] GUARDS &nbsp; [R] RESET &nbsp; [M] MUTE &nbsp; [P] PAUSE
+      </div>
+    </div>
+
+    <!-- Clean Minimal FPV Goggle Menu / Pause / Finish Overlay -->
+    <div id="pause-overlay" class="hidden">
+      <div class="pause-panel">
+        <div class="pause-title" id="pause-heading">FLIGHT PAUSED</div>
+
+        <div class="finish-card hidden" id="finish-card">
+          <div class="medal-emblem large" id="finish-medal-emblem">GOLD</div>
+          <div class="finish-details">
+            <div class="finish-main" id="finish-main">8,420 PTS</div>
+            <div class="finish-sub" id="finish-sub">BEST CHAIN ×6 · BEST RUN 8,420 PTS</div>
+            <span class="score-rec-badge">SCORE RECORDED</span>
+          </div>
+        </div>
+
+        <div class="pause-actions">
+          <button id="btn-resume" class="osd-btn primary">RESUME FLIGHT</button>
+          <button id="btn-restart" class="osd-btn">INSTANT HOTLAP [R]</button>
+        </div>
+
+        <div class="pause-grid">
+          <button class="osd-btn mode-switch" data-mode="gate-attack">GATE ATTACK</button>
+          <button class="osd-btn mode-switch" data-mode="freestyle">FREESTYLE 60S</button>
+          <button class="osd-btn mode-switch" data-mode="free-flight">FREE FLIGHT</button>
+        </div>
+
+        <div class="pause-track-row">
+          <button class="osd-btn track-switch active" data-track="grand-loft">TRACK 1: GRAND LOFT (12G)</button>
+          <button class="osd-btn track-switch" data-track="micro-slalom">TRACK 2: MICRO SLALOM (8G)</button>
+        </div>
+
+        <div class="pause-toggles">
+          <button id="btn-toggle-flight" class="osd-btn">FLIGHT: ANGLE ASSIST</button>
+          <button id="btn-toggle-feed" class="osd-btn">OPTICS: HD DIGITAL</button>
+          <button id="btn-toggle-guards" class="osd-btn">PROP GUARDS: ON</button>
+          <button id="btn-toggle-mute" class="osd-btn">AUDIO: ON</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

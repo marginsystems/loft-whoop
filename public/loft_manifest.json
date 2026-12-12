@@ -1,0 +1,1683 @@
+{
+  "roomBounds": {
+    "min": [
+      -5.0,
+      0.0,
+      -3.4
+    ],
+    "max": [
+      5.0,
+      3.6,
+      3.4
+    ]
+  },
+  "windowFrames": [
+    {
+      "center": [
+        -3.1,
+        1.82,
+        3.4
+      ],
+      "width": 2.3,
+      "height": 2.68
+    },
+    {
+      "center": [
+        0.0,
+        1.82,
+        3.4
+      ],
+      "width": 2.3,
+      "height": 2.68
+    },
+    {
+      "center": [
+        3.1,
+        1.82,
+        3.4
+      ],
+      "width": 2.3,
+      "height": 2.68
+    }
+  ],
+  "windowCenter": [
+    0.0,
+    1.82,
+    3.4
+  ],
+  "deskLamp": {
+    "position": [
+      1.9115,
+      1.5147,
+      -2.9193
+    ],
+    "color": [
+      1.0,
+      0.72,
+      0.38
+    ],
+    "intensity": 2.4
+  },
+  "chandelierLight": {
+    "position": [
+      -2.35,
+      2.55,
+      0.15
+    ],
+    "color": [
+      1.0,
+      0.8,
+      0.5
+    ],
+    "intensity": 1.6
+  },
+  "meshMaterialKind": {
+    "Arch_Floor": "wood",
+    "Arch_Ceiling": "plaster",
+    "Arch_WallNorth": "plaster",
+    "Arch_WallWest": "plaster",
+    "Arch_WallEast": "plaster",
+    "Arch_SouthBelow": "plaster",
+    "Arch_SouthAbove": "plaster",
+    "Arch_SouthPier0": "plaster",
+    "Arch_SouthPier1": "plaster",
+    "Arch_SouthPier2": "plaster",
+    "Arch_SouthPier3": "plaster",
+    "Arch_WinSill_0": "wood",
+    "Arch_WinFrameTop_0": "wood",
+    "Arch_WinFrameL_0": "wood",
+    "Arch_WinFrameR_0": "wood",
+    "Arch_WinMullionV_0_0": "wood",
+    "Arch_WinMullionV_0_1": "wood",
+    "Arch_WinMullionH_0_0": "wood",
+    "Arch_WinMullionH_0_1": "wood",
+    "WindowGlass_0": "glass",
+    "Arch_WinSill_1": "wood",
+    "Arch_WinFrameTop_1": "wood",
+    "Arch_WinFrameL_1": "wood",
+    "Arch_WinFrameR_1": "wood",
+    "Arch_WinMullionV_1_0": "wood",
+    "Arch_WinMullionV_1_1": "wood",
+    "Arch_WinMullionH_1_0": "wood",
+    "Arch_WinMullionH_1_1": "wood",
+    "WindowGlass_1": "glass",
+    "Arch_WinSill_2": "wood",
+    "Arch_WinFrameTop_2": "wood",
+    "Arch_WinFrameL_2": "wood",
+    "Arch_WinFrameR_2": "wood",
+    "Arch_WinMullionV_2_0": "wood",
+    "Arch_WinMullionV_2_1": "wood",
+    "Arch_WinMullionH_2_0": "wood",
+    "Arch_WinMullionH_2_1": "wood",
+    "WindowGlass_2": "glass",
+    "Arch_BalconyFloor": "plaster",
+    "Arch_BalconyParapet": "plaster",
+    "Arch_CeilingBeam_0": "wood",
+    "Arch_CeilingBeam_1": "wood",
+    "Arch_CeilingBeam_2": "wood",
+    "Arch_CeilingBeam_3": "wood",
+    "Arch_MezzDeck": "wood",
+    "Arch_MezzFloorTop": "wood",
+    "Arch_MezzFascia": "wood",
+    "Arch_MezzCol_0": "wood",
+    "Arch_MezzCorbel_0": "wood",
+    "Arch_MezzCol_1": "wood",
+    "Arch_MezzCorbel_1": "wood",
+    "Arch_MezzRailTop_0": "wood",
+    "Arch_MezzRailMid_0": "metal",
+    "Arch_MezzPost_0_0": "metal",
+    "Arch_MezzPost_0_1": "metal",
+    "Arch_MezzRailTop_1": "wood",
+    "Arch_MezzRailMid_1": "metal",
+    "Arch_MezzPost_1_0": "metal",
+    "Arch_MezzPost_1_1": "metal",
+    "Arch_ShelfBase": "wood",
+    "Arch_ShelfTop": "wood",
+    "Arch_ShelfPierOut_0": "wood",
+    "Arch_ShelfPierIn_0": "wood",
+    "Arch_ShelfMidPlank_0": "wood",
+    "Arch_ShelfPierOut_1": "wood",
+    "Arch_ShelfPierIn_1": "wood",
+    "Arch_ShelfMidPlank_1": "wood",
+    "Arch_BaseboardS": "wood",
+    "Arch_BaseboardN": "wood",
+    "Arch_BaseboardW": "wood",
+    "Arch_BaseboardE": "wood",
+    "Arch_CrownN": "plaster",
+    "Arch_CrownS": "plaster",
+    "Arch_CrownW": "plaster",
+    "Arch_CrownE": "plaster",
+    "Arch_CurtainRod": "metal",
+    "Arch_CurtainL": "fabric",
+    "Arch_CurtainR": "fabric",
+    "Arch_DoorSlab": "wood",
+    "Arch_DoorFrameL": "wood",
+    "Arch_DoorFrameR": "wood",
+    "Arch_DoorFrameT": "wood",
+    "Arch_DoorPanelU": "wood",
+    "Arch_DoorPanelL": "wood",
+    "Arch_AreaRug": "fabric",
+    "Arch_LaunchPad": "plastic",
+    "Furn_Sofa": "fabric",
+    "Prop_PillowL": "fabric",
+    "Prop_PillowR": "fabric",
+    "Furn_CoffeeTable": "wood",
+    "Prop_CoffeeVase": "ceramic",
+    "Prop_CoffeeCandle": "metal",
+    "Prop_CoffeeBooks": "fabric",
+    "Furn_LoungeChair": "fabric",
+    "Furn_ConsoleW": "wood",
+    "Prop_ConsoleVaseW": "ceramic",
+    "Prop_ConsoleCandleW": "metal",
+    "Prop_OrnateMirrorW": "glass",
+    "Furn_Chandelier": "metal",
+    "Prop_FrameNorthSalon": "wood",
+    "Prop_FrameWest": "wood",
+    "Prop_FrameNorthDining": "wood",
+    "Prop_ArchBust": "ceramic",
+    "Prop_ArchBooksL": "fabric",
+    "Prop_ArchBooksR": "fabric",
+    "Prop_ArchVaseL": "ceramic",
+    "Prop_ArchCameraR": "metal",
+    "Furn_DiningTable": "wood",
+    "Furn_DiningChair_0": "wood",
+    "Furn_DiningChair_1": "wood",
+    "Furn_DiningChair_2": "wood",
+    "Furn_DiningChair_3": "wood",
+    "Prop_DiningTeapot": "ceramic",
+    "Prop_DiningSaucer": "ceramic",
+    "Prop_DiningCup": "ceramic",
+    "Prop_DiningPlate": "ceramic",
+    "Prop_DiningCroissant": "fabric",
+    "Prop_DiningApple": "ceramic",
+    "Prop_DiningVase": "ceramic",
+    "Furn_StudyDesk": "wood",
+    "Prop_DeskLamp": "metal",
+    "Prop_DeskCamera": "metal",
+    "Prop_DeskClock": "metal",
+    "Prop_DeskBooks": "fabric",
+    "Furn_StudyChair": "wood",
+    "Furn_NorthBookshelf": "wood",
+    "Prop_NorthShelfBooks": "fabric",
+    "Prop_NorthShelfVase": "ceramic",
+    "Furn_SuitcaseFloor": "fabric",
+    "Furn_ConsoleE": "wood",
+    "Prop_ConsoleCandleE": "metal",
+    "Prop_FrameEastLower": "wood",
+    "Furn_MezzChair": "fabric",
+    "Furn_MezzSuitcase": "fabric",
+    "Prop_FrameEastUpper": "wood",
+    "Prop_PlantNW": "plant",
+    "Prop_PlantSW": "plant",
+    "Prop_PlantSE": "plant",
+    "Prop_PlantMezz": "plant",
+    "Prop_SillPlant0": "plant",
+    "Prop_SillPlant1": "plant"
+  },
+  "colliders": [
+    {
+      "id": "Arch_CeilingBeam_0",
+      "kind": "wood",
+      "center": [
+        -3.4,
+        3.47,
+        -0.0
+      ],
+      "halfExtents": [
+        0.1,
+        0.13,
+        3.39
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Arch_CeilingBeam_1",
+      "kind": "wood",
+      "center": [
+        -1.35,
+        3.47,
+        -0.0
+      ],
+      "halfExtents": [
+        0.1,
+        0.13,
+        3.39
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Arch_CeilingBeam_2",
+      "kind": "wood",
+      "center": [
+        0.9,
+        3.47,
+        -0.0
+      ],
+      "halfExtents": [
+        0.1,
+        0.13,
+        3.39
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Arch_CeilingBeam_3",
+      "kind": "wood",
+      "center": [
+        2.9,
+        3.47,
+        -0.0
+      ],
+      "halfExtents": [
+        0.1,
+        0.13,
+        3.39
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Arch_MezzDeck",
+      "kind": "wood",
+      "center": [
+        4.175,
+        1.84,
+        -0.0
+      ],
+      "halfExtents": [
+        0.825,
+        0.08,
+        3.39
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Arch_MezzFascia",
+      "kind": "wood",
+      "center": [
+        3.45,
+        1.8,
+        -0.0
+      ],
+      "halfExtents": [
+        0.1,
+        0.12,
+        3.39
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Arch_MezzCol_0",
+      "kind": "wood",
+      "center": [
+        3.46,
+        0.85,
+        1.75
+      ],
+      "halfExtents": [
+        0.11,
+        0.85,
+        0.11
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Arch_MezzCorbel_0",
+      "kind": "wood",
+      "center": [
+        3.46,
+        1.58,
+        1.51
+      ],
+      "halfExtents": [
+        0.08,
+        0.07,
+        0.17
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Arch_MezzCol_1",
+      "kind": "wood",
+      "center": [
+        3.46,
+        0.85,
+        -1.75
+      ],
+      "halfExtents": [
+        0.11,
+        0.85,
+        0.11
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Arch_MezzCorbel_1",
+      "kind": "wood",
+      "center": [
+        3.46,
+        1.58,
+        -1.51
+      ],
+      "halfExtents": [
+        0.08,
+        0.07,
+        0.17
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Arch_MezzRailTop_0",
+      "kind": "wood",
+      "center": [
+        3.41,
+        2.56,
+        2.245
+      ],
+      "halfExtents": [
+        0.03,
+        0.03,
+        1.095
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Arch_MezzPost_0_0",
+      "kind": "metal",
+      "center": [
+        3.41,
+        2.24,
+        3.28
+      ],
+      "halfExtents": [
+        0.018,
+        0.32,
+        0.018
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Arch_MezzPost_0_1",
+      "kind": "metal",
+      "center": [
+        3.41,
+        2.24,
+        1.21
+      ],
+      "halfExtents": [
+        0.018,
+        0.32,
+        0.018
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Arch_MezzRailTop_1",
+      "kind": "wood",
+      "center": [
+        3.41,
+        2.56,
+        -2.245
+      ],
+      "halfExtents": [
+        0.03,
+        0.03,
+        1.095
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Arch_MezzPost_1_0",
+      "kind": "metal",
+      "center": [
+        3.41,
+        2.24,
+        -1.21
+      ],
+      "halfExtents": [
+        0.018,
+        0.32,
+        0.018
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Arch_MezzPost_1_1",
+      "kind": "metal",
+      "center": [
+        3.41,
+        2.24,
+        -3.28
+      ],
+      "halfExtents": [
+        0.018,
+        0.32,
+        0.018
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Arch_ShelfBase",
+      "kind": "wood",
+      "center": [
+        -0.3,
+        0.42,
+        -0.55
+      ],
+      "halfExtents": [
+        0.22,
+        0.42,
+        1.1
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Arch_ShelfTop",
+      "kind": "wood",
+      "center": [
+        -0.3,
+        1.81,
+        -0.55
+      ],
+      "halfExtents": [
+        0.24,
+        0.07,
+        1.13
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Arch_ShelfPierCol_0",
+      "kind": "wood",
+      "center": [
+        -0.3,
+        1.3,
+        0.31
+      ],
+      "halfExtents": [
+        0.22,
+        0.46,
+        0.24
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Arch_ShelfPierCol_1",
+      "kind": "wood",
+      "center": [
+        -0.3,
+        1.3,
+        -1.41
+      ],
+      "halfExtents": [
+        0.22,
+        0.46,
+        0.24
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_Sofa",
+      "kind": "fabric",
+      "center": [
+        -2.55,
+        0.4194,
+        -2.45
+      ],
+      "halfExtents": [
+        1.0357,
+        0.3894,
+        0.4509
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_CoffeeLow",
+      "kind": "wood",
+      "center": [
+        -2.55,
+        0.09,
+        -0.55
+      ],
+      "halfExtents": [
+        0.49,
+        0.035,
+        0.49
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_CoffeeTop",
+      "kind": "ceramic",
+      "center": [
+        -2.55,
+        0.5486,
+        -0.55
+      ],
+      "halfExtents": [
+        0.71,
+        0.045,
+        0.71
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_CoffeeLeg_0",
+      "kind": "wood",
+      "center": [
+        -3.11,
+        0.3,
+        0.01
+      ],
+      "halfExtents": [
+        0.035,
+        0.24,
+        0.035
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_CoffeeLeg_1",
+      "kind": "wood",
+      "center": [
+        -1.99,
+        0.3,
+        0.01
+      ],
+      "halfExtents": [
+        0.035,
+        0.24,
+        0.035
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_CoffeeLeg_2",
+      "kind": "wood",
+      "center": [
+        -3.11,
+        0.3,
+        -1.11
+      ],
+      "halfExtents": [
+        0.035,
+        0.24,
+        0.035
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_CoffeeLeg_3",
+      "kind": "wood",
+      "center": [
+        -1.99,
+        0.3,
+        -1.11
+      ],
+      "halfExtents": [
+        0.035,
+        0.24,
+        0.035
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_CoffeeVase",
+      "kind": "ceramic",
+      "center": [
+        -2.8,
+        0.7577,
+        -0.7
+      ],
+      "halfExtents": [
+        0.0734,
+        0.1542,
+        0.0735
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_LoungeChair",
+      "kind": "fabric",
+      "center": [
+        -4.3077,
+        0.4907,
+        -0.6538
+      ],
+      "halfExtents": [
+        0.4668,
+        0.4307,
+        0.4533
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_ConsoleW",
+      "kind": "wood",
+      "center": [
+        -4.6,
+        0.4556,
+        1.3
+      ],
+      "halfExtents": [
+        0.2632,
+        0.4356,
+        0.7186
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_ChandelierStem",
+      "kind": "metal",
+      "center": [
+        -2.35,
+        3.22,
+        0.15
+      ],
+      "halfExtents": [
+        0.07,
+        0.36,
+        0.07
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_ChandelierRing",
+      "kind": "metal",
+      "center": [
+        -2.35,
+        2.66,
+        0.15
+      ],
+      "halfExtents": [
+        0.41,
+        0.18,
+        0.41
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_DiningTop",
+      "kind": "wood",
+      "center": [
+        1.55,
+        0.7194,
+        1.15
+      ],
+      "halfExtents": [
+        1.2763,
+        0.06,
+        0.474
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_DiningLeg_0",
+      "kind": "wood",
+      "center": [
+        0.3537,
+        0.3297,
+        1.544
+      ],
+      "halfExtents": [
+        0.045,
+        0.3297,
+        0.045
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_DiningLeg_1",
+      "kind": "wood",
+      "center": [
+        2.7463,
+        0.3297,
+        1.544
+      ],
+      "halfExtents": [
+        0.045,
+        0.3297,
+        0.045
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_DiningLeg_2",
+      "kind": "wood",
+      "center": [
+        0.3537,
+        0.3297,
+        0.756
+      ],
+      "halfExtents": [
+        0.045,
+        0.3297,
+        0.045
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_DiningLeg_3",
+      "kind": "wood",
+      "center": [
+        2.7463,
+        0.3297,
+        0.756
+      ],
+      "halfExtents": [
+        0.045,
+        0.3297,
+        0.045
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_Furn_DiningChair_0_Seat",
+      "kind": "wood",
+      "center": [
+        0.9,
+        0.45,
+        0.33
+      ],
+      "halfExtents": [
+        0.22,
+        0.05,
+        0.23
+      ],
+      "rotY": 3.03687
+    },
+    {
+      "id": "Col_Furn_DiningChair_0_Back",
+      "kind": "wood",
+      "center": [
+        0.9,
+        0.72,
+        0.12
+      ],
+      "halfExtents": [
+        0.22,
+        0.28,
+        0.04
+      ],
+      "rotY": 3.03687
+    },
+    {
+      "id": "Col_Furn_DiningChair_1_Seat",
+      "kind": "wood",
+      "center": [
+        2.2,
+        0.45,
+        0.33
+      ],
+      "halfExtents": [
+        0.22,
+        0.05,
+        0.23
+      ],
+      "rotY": -3.00197
+    },
+    {
+      "id": "Col_Furn_DiningChair_1_Back",
+      "kind": "wood",
+      "center": [
+        2.2,
+        0.72,
+        0.12
+      ],
+      "halfExtents": [
+        0.22,
+        0.28,
+        0.04
+      ],
+      "rotY": -3.00197
+    },
+    {
+      "id": "Col_Furn_DiningChair_2_Seat",
+      "kind": "wood",
+      "center": [
+        0.9,
+        0.45,
+        1.97
+      ],
+      "halfExtents": [
+        0.22,
+        0.05,
+        0.23
+      ],
+      "rotY": 0.13963
+    },
+    {
+      "id": "Col_Furn_DiningChair_2_Back",
+      "kind": "wood",
+      "center": [
+        0.9,
+        0.72,
+        2.18
+      ],
+      "halfExtents": [
+        0.22,
+        0.28,
+        0.04
+      ],
+      "rotY": 0.13963
+    },
+    {
+      "id": "Col_Furn_DiningChair_3_Seat",
+      "kind": "wood",
+      "center": [
+        2.2,
+        0.45,
+        1.97
+      ],
+      "halfExtents": [
+        0.22,
+        0.05,
+        0.23
+      ],
+      "rotY": -0.17453
+    },
+    {
+      "id": "Col_Furn_DiningChair_3_Back",
+      "kind": "wood",
+      "center": [
+        2.2,
+        0.72,
+        2.18
+      ],
+      "halfExtents": [
+        0.22,
+        0.28,
+        0.04
+      ],
+      "rotY": -0.17453
+    },
+    {
+      "id": "Col_DiningVase",
+      "kind": "ceramic",
+      "center": [
+        1.59,
+        0.9636,
+        1.17
+      ],
+      "halfExtents": [
+        0.0838,
+        0.1742,
+        0.0836
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_DeskTop",
+      "kind": "wood",
+      "center": [
+        1.55,
+        0.8032,
+        -2.85
+      ],
+      "halfExtents": [
+        0.61,
+        0.06,
+        0.38
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_DeskLegL",
+      "kind": "wood",
+      "center": [
+        0.99,
+        0.3716,
+        -2.85
+      ],
+      "halfExtents": [
+        0.04,
+        0.3716,
+        0.35
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_DeskLegR",
+      "kind": "wood",
+      "center": [
+        2.11,
+        0.3716,
+        -2.85
+      ],
+      "halfExtents": [
+        0.04,
+        0.3716,
+        0.35
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_StudyChair",
+      "kind": "wood",
+      "center": [
+        1.4734,
+        0.4964,
+        -2.1277
+      ],
+      "halfExtents": [
+        0.2616,
+        0.4464,
+        0.2997
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_NorthBookshelf",
+      "kind": "wood",
+      "center": [
+        0.05,
+        0.8715,
+        -3.12
+      ],
+      "halfExtents": [
+        0.5835,
+        0.8515,
+        0.188
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_SuitcaseFloor",
+      "kind": "fabric",
+      "center": [
+        -1.1003,
+        0.2706,
+        -2.7482
+      ],
+      "halfExtents": [
+        0.2998,
+        0.2506,
+        0.2393
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_ConsoleE",
+      "kind": "wood",
+      "center": [
+        4.62,
+        0.4461,
+        -0.2
+      ],
+      "halfExtents": [
+        0.2573,
+        0.4261,
+        0.7032
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_MezzChair",
+      "kind": "fabric",
+      "center": [
+        4.2106,
+        2.4074,
+        -2.2819
+      ],
+      "halfExtents": [
+        0.4353,
+        0.4074,
+        0.4409
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_MezzSuitcase",
+      "kind": "fabric",
+      "center": [
+        4.4805,
+        2.1849,
+        -0.9499
+      ],
+      "halfExtents": [
+        0.1327,
+        0.2249,
+        0.2867
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_PlantNW",
+      "kind": "plant",
+      "center": [
+        -4.4026,
+        0.7291,
+        -2.7743
+      ],
+      "halfExtents": [
+        0.2209,
+        0.6491,
+        0.2697
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_PlantSW",
+      "kind": "plant",
+      "center": [
+        -4.5143,
+        0.4211,
+        2.8171
+      ],
+      "halfExtents": [
+        0.2563,
+        0.3611,
+        0.308
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_PlantSE",
+      "kind": "plant",
+      "center": [
+        4.4466,
+        0.7088,
+        2.7101
+      ],
+      "halfExtents": [
+        0.2348,
+        0.6288,
+        0.1974
+      ],
+      "rotY": 0.0
+    },
+    {
+      "id": "Col_PlantMezz",
+      "kind": "plant",
+      "center": [
+        4.4507,
+        2.3106,
+        2.7009
+      ],
+      "halfExtents": [
+        0.2658,
+        0.3106,
+        0.225
+      ],
+      "rotY": 0.0
+    }
+  ],
+  "startPad": {
+    "position": [
+      -3.55,
+      0.12,
+      2.25
+    ],
+    "yawRad": -0.838
+  },
+  "gates": [
+    {
+      "index": 0,
+      "id": "G01",
+      "label": "Salon Launch",
+      "position": [
+        -2.55,
+        1.08,
+        1.35
+      ],
+      "normal": [
+        0.1513,
+        0.0,
+        -0.9885
+      ],
+      "shape": "ring",
+      "halfWidth": 0.52,
+      "halfHeight": 0.52
+    },
+    {
+      "index": 1,
+      "id": "G02",
+      "label": "Lounge Curve",
+      "position": [
+        -2.45,
+        1.25,
+        -1.45
+      ],
+      "normal": [
+        0.7507,
+        0.0,
+        -0.6606
+      ],
+      "shape": "ring",
+      "halfWidth": 0.52,
+      "halfHeight": 0.52
+    },
+    {
+      "index": 2,
+      "id": "G03",
+      "label": "Shelf Arch Thread",
+      "position": [
+        -0.3,
+        1.28,
+        -0.55
+      ],
+      "normal": [
+        1.0,
+        0.0,
+        -0.0
+      ],
+      "shape": "arch",
+      "halfWidth": 0.56,
+      "halfHeight": 0.4
+    },
+    {
+      "index": 3,
+      "id": "G04",
+      "label": "Study Climb",
+      "position": [
+        1.55,
+        1.92,
+        -1.35
+      ],
+      "normal": [
+        0.9243,
+        0.0,
+        0.3818
+      ],
+      "shape": "ring",
+      "halfWidth": 0.52,
+      "halfHeight": 0.52
+    },
+    {
+      "index": 4,
+      "id": "G05",
+      "label": "Mezzanine Leap",
+      "position": [
+        3.45,
+        2.52,
+        -0.15
+      ],
+      "normal": [
+        0.7828,
+        0.0,
+        0.6222
+      ],
+      "shape": "arch",
+      "halfWidth": 0.62,
+      "halfHeight": 0.48
+    },
+    {
+      "index": 5,
+      "id": "G06",
+      "label": "Balcony Hairpin",
+      "position": [
+        4.18,
+        2.68,
+        1.55
+      ],
+      "normal": [
+        -0.7507,
+        0.0,
+        0.6606
+      ],
+      "shape": "ring",
+      "halfWidth": 0.52,
+      "halfHeight": 0.52
+    },
+    {
+      "index": 6,
+      "id": "G07",
+      "label": "Archway Dive",
+      "position": [
+        3.45,
+        0.88,
+        0.35
+      ],
+      "normal": [
+        -0.9243,
+        0.0,
+        0.3818
+      ],
+      "shape": "arch",
+      "halfWidth": 0.68,
+      "halfHeight": 0.56
+    },
+    {
+      "index": 7,
+      "id": "G08",
+      "label": "Dining Underpass",
+      "position": [
+        1.55,
+        0.3,
+        1.15
+      ],
+      "normal": [
+        -1.0,
+        0.0,
+        -0.0
+      ],
+      "shape": "arch",
+      "halfWidth": 0.5,
+      "halfHeight": 0.28
+    },
+    {
+      "index": 8,
+      "id": "G09",
+      "label": "Sunbeam Sprint",
+      "position": [
+        -0.55,
+        1.05,
+        2.05
+      ],
+      "normal": [
+        -0.9404,
+        0.0,
+        -0.3401
+      ],
+      "shape": "ring",
+      "halfWidth": 0.54,
+      "halfHeight": 0.54
+    },
+    {
+      "index": 9,
+      "id": "G10",
+      "label": "Chandelier Orbit",
+      "position": [
+        -2.25,
+        2.55,
+        0.95
+      ],
+      "normal": [
+        -0.853,
+        0.0,
+        -0.5219
+      ],
+      "shape": "ring",
+      "halfWidth": 0.52,
+      "halfHeight": 0.52
+    },
+    {
+      "index": 10,
+      "id": "G11",
+      "label": "Mirror Gallery Dive",
+      "position": [
+        -3.65,
+        1.75,
+        -0.95
+      ],
+      "normal": [
+        -0.1203,
+        0.0,
+        0.9927
+      ],
+      "shape": "ring",
+      "halfWidth": 0.52,
+      "halfHeight": 0.52
+    },
+    {
+      "index": 11,
+      "id": "G12",
+      "label": "Finish Chute",
+      "position": [
+        -3.55,
+        0.62,
+        1.45
+      ],
+      "normal": [
+        0.4191,
+        0.0,
+        -0.908
+      ],
+      "shape": "arch",
+      "halfWidth": 0.6,
+      "halfHeight": 0.5
+    }
+  ],
+  "freestyleGaps": [
+    {
+      "id": "gap_coffee",
+      "label": "COFFEE TABLE SKIM",
+      "position": [
+        -2.55,
+        0.31,
+        -0.55
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "halfWidth": 0.52,
+      "halfHeight": 0.22,
+      "points": 350
+    },
+    {
+      "id": "gap_dining",
+      "label": "DINING UNDERPASS",
+      "position": [
+        1.55,
+        0.32,
+        1.15
+      ],
+      "normal": [
+        1.0,
+        0.0,
+        -0.0
+      ],
+      "halfWidth": 0.58,
+      "halfHeight": 0.3,
+      "points": 320
+    },
+    {
+      "id": "gap_shelf_arch",
+      "label": "SHELF ARCH THREAD",
+      "position": [
+        -0.3,
+        1.28,
+        -0.55
+      ],
+      "normal": [
+        1.0,
+        0.0,
+        -0.0
+      ],
+      "halfWidth": 0.58,
+      "halfHeight": 0.42,
+      "points": 400
+    },
+    {
+      "id": "gap_mezz_arch",
+      "label": "MEZZANINE ARCHWAY",
+      "position": [
+        3.45,
+        0.9,
+        -0.0
+      ],
+      "normal": [
+        1.0,
+        0.0,
+        -0.0
+      ],
+      "halfWidth": 1.45,
+      "halfHeight": 0.85,
+      "points": 240
+    },
+    {
+      "id": "gap_desk",
+      "label": "STUDY DESK DIVE",
+      "position": [
+        1.55,
+        0.36,
+        -2.85
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "halfWidth": 0.5,
+      "halfHeight": 0.34,
+      "points": 380
+    },
+    {
+      "id": "gap_chandelier",
+      "label": "CHANDELIER ORBIT",
+      "position": [
+        -2.25,
+        2.55,
+        0.95
+      ],
+      "normal": [
+        1.0,
+        0.0,
+        -0.0
+      ],
+      "halfWidth": 0.6,
+      "halfHeight": 0.48,
+      "points": 420
+    },
+    {
+      "id": "gap_chairs_n",
+      "label": "CHAIR SLALOM",
+      "position": [
+        1.55,
+        0.42,
+        0.32
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "halfWidth": 0.46,
+      "halfHeight": 0.42,
+      "points": 300
+    }
+  ],
+  "cameraPresets": [
+    {
+      "name": "title_hero",
+      "pos": [
+        -4.15,
+        1.85,
+        2.55
+      ],
+      "target": [
+        0.95,
+        1.15,
+        -0.15
+      ],
+      "fov": 78
+    },
+    {
+      "name": "gate_approach",
+      "pos": [
+        -2.55,
+        1.12,
+        2.4
+      ],
+      "target": [
+        -2.45,
+        1.18,
+        -1.2
+      ],
+      "fov": 108
+    },
+    {
+      "name": "low_dining_gap",
+      "pos": [
+        3.1,
+        0.34,
+        1.15
+      ],
+      "target": [
+        -0.6,
+        0.36,
+        1.15
+      ],
+      "fov": 106
+    },
+    {
+      "name": "chandelier_mezz_high",
+      "pos": [
+        4.15,
+        2.85,
+        -1.95
+      ],
+      "target": [
+        -2.15,
+        1.45,
+        0.15
+      ],
+      "fov": 88
+    },
+    {
+      "name": "shelf_arch_dvr",
+      "pos": [
+        -1.85,
+        1.28,
+        -0.55
+      ],
+      "target": [
+        2.2,
+        1.28,
+        -0.55
+      ],
+      "fov": 108
+    }
+  ],
+  "sun": {
+    "direction": [
+      0.3448,
+      0.3907,
+      0.8535
+    ],
+    "color": [
+      1.0,
+      0.85,
+      0.63
+    ],
+    "intensity": 4.4
+  },
+  "lightmapScale": 8.0,
+  "lightmaps": {
+    "arch": "./textures/lm_arch.webp",
+    "furniture": "./textures/lm_furniture.webp",
+    "props": "./textures/lm_props.webp",
+    "foliage": "./textures/lm_foliage.webp"
+  },
+  "meshAtlasMap": {
+    "Arch_Floor": "arch",
+    "Arch_Ceiling": "arch",
+    "Arch_WallNorth": "arch",
+    "Arch_WallWest": "arch",
+    "Arch_WallEast": "arch",
+    "Arch_SouthBelow": "arch",
+    "Arch_SouthAbove": "arch",
+    "Arch_SouthPier0": "arch",
+    "Arch_SouthPier1": "arch",
+    "Arch_SouthPier2": "arch",
+    "Arch_SouthPier3": "arch",
+    "Arch_WinSill_0": "arch",
+    "Arch_WinFrameTop_0": "arch",
+    "Arch_WinFrameL_0": "arch",
+    "Arch_WinFrameR_0": "arch",
+    "Arch_WinMullionV_0_0": "arch",
+    "Arch_WinMullionV_0_1": "arch",
+    "Arch_WinMullionH_0_0": "arch",
+    "Arch_WinMullionH_0_1": "arch",
+    "Arch_WinSill_1": "arch",
+    "Arch_WinFrameTop_1": "arch",
+    "Arch_WinFrameL_1": "arch",
+    "Arch_WinFrameR_1": "arch",
+    "Arch_WinMullionV_1_0": "arch",
+    "Arch_WinMullionV_1_1": "arch",
+    "Arch_WinMullionH_1_0": "arch",
+    "Arch_WinMullionH_1_1": "arch",
+    "Arch_WinSill_2": "arch",
+    "Arch_WinFrameTop_2": "arch",
+    "Arch_WinFrameL_2": "arch",
+    "Arch_WinFrameR_2": "arch",
+    "Arch_WinMullionV_2_0": "arch",
+    "Arch_WinMullionV_2_1": "arch",
+    "Arch_WinMullionH_2_0": "arch",
+    "Arch_WinMullionH_2_1": "arch",
+    "Arch_BalconyFloor": "arch",
+    "Arch_BalconyParapet": "arch",
+    "Arch_CeilingBeam_0": "arch",
+    "Arch_CeilingBeam_1": "arch",
+    "Arch_CeilingBeam_2": "arch",
+    "Arch_CeilingBeam_3": "arch",
+    "Arch_MezzDeck": "arch",
+    "Arch_MezzFloorTop": "arch",
+    "Arch_MezzFascia": "arch",
+    "Arch_MezzCol_0": "arch",
+    "Arch_MezzCorbel_0": "arch",
+    "Arch_MezzCol_1": "arch",
+    "Arch_MezzCorbel_1": "arch",
+    "Arch_MezzRailTop_0": "arch",
+    "Arch_MezzRailMid_0": "arch",
+    "Arch_MezzPost_0_0": "arch",
+    "Arch_MezzPost_0_1": "arch",
+    "Arch_MezzRailTop_1": "arch",
+    "Arch_MezzRailMid_1": "arch",
+    "Arch_MezzPost_1_0": "arch",
+    "Arch_MezzPost_1_1": "arch",
+    "Arch_ShelfBase": "arch",
+    "Arch_ShelfTop": "arch",
+    "Arch_ShelfPierOut_0": "arch",
+    "Arch_ShelfPierIn_0": "arch",
+    "Arch_ShelfMidPlank_0": "arch",
+    "Arch_ShelfPierOut_1": "arch",
+    "Arch_ShelfPierIn_1": "arch",
+    "Arch_ShelfMidPlank_1": "arch",
+    "Arch_BaseboardS": "arch",
+    "Arch_BaseboardN": "arch",
+    "Arch_BaseboardW": "arch",
+    "Arch_BaseboardE": "arch",
+    "Arch_CrownN": "arch",
+    "Arch_CrownS": "arch",
+    "Arch_CrownW": "arch",
+    "Arch_CrownE": "arch",
+    "Arch_CurtainRod": "arch",
+    "Arch_CurtainL": "arch",
+    "Arch_CurtainR": "arch",
+    "Arch_DoorSlab": "arch",
+    "Arch_DoorFrameL": "arch",
+    "Arch_DoorFrameR": "arch",
+    "Arch_DoorFrameT": "arch",
+    "Arch_DoorPanelU": "arch",
+    "Arch_DoorPanelL": "arch",
+    "Arch_AreaRug": "arch",
+    "Arch_LaunchPad": "arch",
+    "Furn_Sofa": "furniture",
+    "Furn_CoffeeTable": "furniture",
+    "Furn_LoungeChair": "furniture",
+    "Furn_ConsoleW": "furniture",
+    "Furn_DiningTable": "furniture",
+    "Furn_DiningChair_0": "furniture",
+    "Furn_DiningChair_1": "furniture",
+    "Furn_DiningChair_2": "furniture",
+    "Furn_DiningChair_3": "furniture",
+    "Furn_StudyDesk": "furniture",
+    "Furn_StudyChair": "furniture",
+    "Furn_NorthBookshelf": "furniture",
+    "Furn_SuitcaseFloor": "furniture",
+    "Furn_ConsoleE": "furniture",
+    "Furn_MezzChair": "furniture",
+    "Furn_MezzSuitcase": "furniture",
+    "Prop_PillowL": "props",
+    "Prop_PillowR": "props",
+    "Prop_CoffeeVase": "props",
+    "Prop_CoffeeCandle": "props",
+    "Prop_CoffeeBooks": "props",
+    "Prop_ConsoleVaseW": "props",
+    "Prop_ConsoleCandleW": "props",
+    "Prop_OrnateMirrorW": "props",
+    "Prop_FrameNorthSalon": "props",
+    "Prop_FrameWest": "props",
+    "Prop_FrameNorthDining": "props",
+    "Prop_ArchBust": "props",
+    "Prop_ArchBooksL": "props",
+    "Prop_ArchBooksR": "props",
+    "Prop_ArchVaseL": "props",
+    "Prop_ArchCameraR": "props",
+    "Prop_DiningTeapot": "props",
+    "Prop_DiningSaucer": "props",
+    "Prop_DiningCup": "props",
+    "Prop_DiningPlate": "props",
+    "Prop_DiningCroissant": "props",
+    "Prop_DiningApple": "props",
+    "Prop_DiningVase": "props",
+    "Prop_DeskLamp": "props",
+    "Prop_DeskCamera": "props",
+    "Prop_DeskClock": "props",
+    "Prop_DeskBooks": "props",
+    "Prop_NorthShelfBooks": "props",
+    "Prop_NorthShelfVase": "props",
+    "Prop_ConsoleCandleE": "props",
+    "Prop_FrameEastLower": "props",
+    "Prop_FrameEastUpper": "props",
+    "Furn_Chandelier": "foliage",
+    "Prop_PlantNW": "foliage",
+    "Prop_PlantSW": "foliage",
+    "Prop_PlantSE": "foliage",
+    "Prop_PlantMezz": "foliage",
+    "Prop_SillPlant0": "foliage",
+    "Prop_SillPlant1": "foliage"
+  }
+}
