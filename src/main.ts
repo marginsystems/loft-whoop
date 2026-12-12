@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import type {
   FeedMode,
@@ -165,7 +166,10 @@ async function boot(): Promise<void> {
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();
   const hdrLoader = new HDRLoader();
+  const dracoLoader = new DRACOLoader();
+  dracoLoader.setDecoderPath('./draco/');
   const gltfLoader = new GLTFLoader();
+  gltfLoader.setDRACOLoader(dracoLoader);
 
   setProgress(20, 'STREAMING CYCLES GI LIGHTMAPS...');
   const [envTexRaw, lightmaps, gltf] = await Promise.all([
@@ -185,6 +189,7 @@ async function boot(): Promise<void> {
   scene.environment = envRT.texture;
   envTexRaw.dispose();
   pmrem.dispose();
+  dracoLoader.dispose();
 
   const sunDir = new THREE.Vector3(...manifest.sun.direction).normalize();
   scene.add(createGoldenSkyDome(sunDir));

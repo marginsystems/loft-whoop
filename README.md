@@ -1,6 +1,16 @@
-# LOFT WHOOP
+# Loft Whoop
 
-**LOFT WHOOP** is a photorealistic, Cycles-baked 65mm Tiny-Whoop FPV micro-drone racing and freestyle stunt game running at 60 FPS directly in the browser.
+**Play it now:** [loft-whoop.openwebarcade.com](https://loft-whoop.openwebarcade.com) · [Open Web Arcade listing](https://openwebarcade.com/games/loft-whoop)
+
+[![Listed on Open Web Arcade](https://openwebarcade.com/badge.svg)](https://openwebarcade.com/games/loft-whoop)
+
+**Loft Whoop** is a photorealistic, Cycles-baked 65mm Tiny-Whoop FPV micro-drone racing and freestyle stunt game running at 60 FPS directly in the browser.
+
+![Loft Whoop — Grand Loft Gate Attack](docs/cover.jpg)
+
+| Under-Table Slalom (HD) | Analog 5.8GHz DVR Freestyle |
+| --- | --- |
+| ![Dining Underpass low-altitude flight](docs/low-gap.jpg) | ![5.8GHz Analog DVR shelf arch thread](docs/dvr-freestyle.jpg) |
 
 Built with Three.js, WebGL2 custom shaders, Blender 4.4 Cycles Metal GPU global illumination baking, deterministic 120 Hz quadcopter rigid-body physics, and 100% procedural WebAudio 4-motor synthesis.
 
