@@ -11,34 +11,6 @@ export interface ColliderOBB {
   rotY: number;
 }
 
-export interface RaceGate {
-  index: number;
-  id: string;
-  label: string;
-  position: Vec3Tuple;
-  normal: Vec3Tuple;
-  shape: 'ring' | 'arch';
-  halfWidth: number;
-  halfHeight: number;
-}
-
-export interface FreestyleGap {
-  id: string;
-  label: string;
-  position: Vec3Tuple;
-  normal: Vec3Tuple;
-  halfWidth: number;
-  halfHeight: number;
-  points: number;
-}
-
-export interface CameraPreset {
-  name: string;
-  pos: Vec3Tuple;
-  target: Vec3Tuple;
-  fov: number;
-}
-
 export interface WindowFrameInfo {
   center: Vec3Tuple;
   width: number;
@@ -76,30 +48,25 @@ export interface LoftManifest {
   meshAtlasMap: Record<string, string>;
   meshMaterialKind: Record<string, SurfaceKind>;
   colliders: ColliderOBB[];
-  gates: RaceGate[];
-  freestyleGaps: FreestyleGap[];
-  cameraPresets: CameraPreset[];
 }
 
-export type GameMode = 'gate-attack' | 'freestyle' | 'free-flight';
-export type FlightMode = 'angle' | 'acro';
-export type FeedMode = 'hd' | 'dvr';
+export type GameMode = 'escape' | 'endless';
+export type CameraViewMode = 'third-person' | 'first-person';
 export type MedalTier = 'NONE' | 'BRONZE' | 'SILVER' | 'GOLD' | 'ACE';
 
-export interface ControlInput {
-  /** -1 (back) .. +1 (forward pitch) */
-  pitch: number;
-  /** -1 (left) .. +1 (right roll) */
-  roll: number;
-  /** -1 (left) .. +1 (right yaw) */
-  yaw: number;
-  /**
-   * Angle mode: -1 (descend) .. 0 (hover assist) .. +1 (punch climb).
-   * Acro mode: -1 (idle) .. +1 (full punch-out), or raw stick [-1..1] mapped to [0..1].
-   */
-  throttle: number;
-  /** Trigger Turtle Mode flip-over when inverted */
-  turtle: boolean;
+export interface FlyInputSample {
+  /** Direct yaw delta in radians accumulated since last frame (mouse X + arrow turn) */
+  yawDelta: number;
+  /** Direct pitch delta in radians accumulated since last frame (mouse Y) */
+  pitchDelta: number;
+  /** -1 (back/brake) .. +1 (forward along aim direction) */
+  forward: number;
+  /** -1 (strafe left) .. +1 (strafe right) */
+  strafe: number;
+  /** -1 (descend C/Ctrl) .. +1 (ascend Space) */
+  vertical: number;
+  /** True on rising edge or held Dash trigger (Shift / Right-Click) */
+  dashPressed: boolean;
 }
 
 export interface CollisionImpact {
@@ -110,48 +77,124 @@ export interface CollisionImpact {
   colliderId: string;
 }
 
-export interface WhoopState {
+export interface FlyState {
   position: Vec3Tuple;
   velocity: Vec3Tuple;
-  /** Quaternion [x, y, z, w] rotating drone body frame to Three.js world frame */
-  quat: QuatTuple;
-  /** Angular velocity in drone body frame [pitchX, yawY, rollZ] rad/s */
-  angVel: Vec3Tuple;
-  /** Four brushless motor outputs [FL, FR, RL, RR] in [0..1] */
-  motors: [number, number, number, number];
-  /** Simulated 1S LiHV cell voltage (3.45V .. 4.30V) */
-  batteryV: number;
-  /** 0..1 vertical descent prop-wash turbulence */
-  propwash: number;
-  /** Normalized effective throttle 0..1 */
-  throttleOut: number;
-  /** Whether drone is currently resting near floor/surface */
-  grounded: boolean;
-  /** Whether drone is inverted (up · worldUp < 0.25) */
-  inverted: boolean;
-  /** Distance to closest obstacle surface (meters) */
+  /** World heading in radians (0 = -Z, +PI/2 = -X left, -PI/2 = +X right) */
+  yaw: number;
+  /** Pitch in radians (+up, -down), clamped to ±60° */
+  pitch: number;
+  /** Purely cosmetic 3D fly mesh bank angle in radians (camera roll stays 0.0!) */
+  visualBank: number;
+  /** Purely cosmetic 3D fly mesh pitch lean */
+  visualPitch: number;
+  /** 0..1 dash stamina (refills over time + instant burst on snack eat / close call) */
+  stamina: number;
+  /** Remaining seconds of active Buzz-Dash turbo + i-frames */
+  dashTimer: number;
+  /** Cooldown before next dash */
+  dashCooldown: number;
+  /** Direction of current dash burst */
+  dashDir: Vec3Tuple;
+  /** Distance to closest furniture/wall obstacle */
   nearestObstacleDist: number;
-  /** Last collision impact in this step, if any */
+  /** True when resting very close to a surface */
+  grounded: boolean;
+  /** True when grabbed by the lizard's sticky tongue */
+  caught: boolean;
+  /** Last collision impact on this tick */
   lastImpact: CollisionImpact | null;
 }
 
-export interface GhostSample {
-  t: number;
-  p: Vec3Tuple;
-  q: QuatTuple;
-}
+export type LizardAiState = 'PATROL' | 'CHASE' | 'AIM_LOCK' | 'TONGUE_EXTEND' | 'TONGUE_RETRACT' | 'CAUGHT_CHEW' | 'COOLDOWN';
 
-export interface GhostRecording {
-  lapMs: number;
-  splitsMs: number[];
-  samples: GhostSample[];
-  label: string;
-}
-
-export interface TrickEvent {
+export interface LizardPerch {
   id: string;
   label: string;
-  points: number;
-  multiplier: number;
-  timestamp: number;
+  position: Vec3Tuple;
+  surfaceY: number;
+  neighbors: string[];
+}
+
+export interface LizardState {
+  position: Vec3Tuple;
+  /** Heading in radians (0 = +Z local model forward) */
+  yaw: number;
+  /** Visual pitch when climbing up/down between floor and tables */
+  climbPitch: number;
+  aiState: LizardAiState;
+  stateTimer: number;
+  /** Current perch id & target perch id */
+  currentPerchId: string;
+  targetPerchId: string;
+  moveProgress: number;
+  moveStartPos: Vec3Tuple;
+  moveEndPos: Vec3Tuple;
+  moveSpeed: number;
+  /** 0..1 aggression / frenzy multiplier (ramps up as snacks are eaten & when window unlocks!) */
+  aggression: number;
+  /** 0..1 telegraph lock progress while AIM_LOCK (inflates orange throat pouch + hiss!) */
+  aimLockProgress: number;
+  /** Exact world position of lizard mouth origin */
+  mouthPos: Vec3Tuple;
+  /** Locked target position the tongue shoots toward */
+  tongueTarget: Vec3Tuple;
+  /** Current world tip position of the sticky tongue */
+  tongueTip: Vec3Tuple;
+  /** 0 (inside mouth) .. 1 (fully extended) */
+  tongueExtension: number;
+  /** True if the current strike has already triggered a close-call reward */
+  closeCallAwarded: boolean;
+  /** True if the tongue has stuck onto the fly */
+  flyStuckToTongue: boolean;
+  /** Walking animation phase */
+  crawlPhase: number;
+  /** Distance from lizard mouth to fly */
+  distToFly: number;
+  /** True if lizard has clear LOS to the fly */
+  hasLineOfSight: boolean;
+}
+
+export type SnackKind = 'croissant' | 'apple' | 'honey' | 'sugar' | 'nectar' | 'dewdrop';
+
+export interface SnackItem {
+  id: string;
+  label: string;
+  kind: SnackKind;
+  position: Vec3Tuple;
+  collected: boolean;
+  respawnTimer: number;
+}
+
+export interface SimEvent {
+  type:
+    | 'snack_eat'
+    | 'fly_dash'
+    | 'fly_bump'
+    | 'lizard_hiss'
+    | 'lizard_step'
+    | 'tongue_snap'
+    | 'close_call'
+    | 'fly_caught'
+    | 'window_unlocked'
+    | 'fly_escaped';
+  position?: Vec3Tuple;
+  label?: string;
+  points?: number;
+  speed?: number;
+  surface?: SurfaceKind;
+}
+
+export interface GameSessionStats {
+  mode: GameMode;
+  snacksEaten: number;
+  snacksRequired: number;
+  closeCalls: number;
+  score: number;
+  combo: number;
+  comboTimer: number;
+  elapsedSec: number;
+  windowUnlocked: boolean;
+  outcome: 'playing' | 'caught' | 'escaped';
+  medal: MedalTier;
 }

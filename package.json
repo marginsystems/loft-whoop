@@ -1,10 +1,10 @@
 {
   "name": "loft-whoop",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "license": "MIT",
   "type": "module",
-  "description": "Cycles-baked photorealistic 65mm Tiny-Whoop FPV micro-drone racing and freestyle stunt game in a sunlit European designer loft.",
+  "description": "BUZZ OUT — Fly vs. Lizard: A Cycles-baked 3D survival action game where you're a tiny housefly dodging a giant hungry gecko's sticky tongue inside a sunlit loft.",
   "scripts": {
     "dev": "vite --port 5203",
     "build": "tsc -p tsconfig.json && vite build",

@@ -2,56 +2,32 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
-import type {
-  FeedMode,
-  FlightMode,
-  GameMode,
-  GhostRecording,
-  LoftManifest,
-  MedalTier,
-  Vec3Tuple,
-  WhoopState,
-} from './types.ts';
+import type { CameraViewMode, GameMode, LoftManifest, SimEvent, Vec3Tuple } from './types.ts';
 import { applyCyclesLightmapsToLoft, loadCyclesLightMaps } from './render/lightmap-material.ts';
-import { createFpvPostPipeline } from './render/post-pipeline.ts';
 import { createGoldenSkyDome, createLoftAtmosphere } from './render/atmosphere.ts';
-import { RaceCourseVisuals } from './render/race-course.ts';
-import { WhoopCockpitView } from './render/whoop-cockpit.ts';
-import {
-  createInitialWhoopState,
-  extractYawPitchRoll,
-  stepWhoopPhysics,
-  WHOOP_FIXED_DT,
-} from './sim/whoop-physics.ts';
-import {
-  buildStudioParGhost,
-  loadPersonalBestGhost,
-  sampleGhostAtTime,
-  savePersonalBestGhost,
-} from './sim/ghost.ts';
-import { FreestyleSession, GateAttackSession } from './sim/race-and-freestyle.ts';
-import { buildTracks, getFreestyleMedal, type TrackDefinition, type TrackId } from './game/tracks.ts';
-import { WhoopInputController } from './game/input.ts';
-import { WhoopAudio } from './audio/whoop-audio.ts';
+import { createCinemaPostPipeline } from './render/post-pipeline.ts';
+import { FlyVisualRig } from './render/fly-rig.ts';
+import { LizardVisualRig } from './render/lizard-rig.ts';
+import { LoftInteractablesVisuals } from './render/loft-interactables.ts';
+import { FlyInputController } from './game/fly-input.ts';
+import { FlyAudioEngine } from './audio/fly-audio.ts';
+import { pointToOBB, type RoomShell } from './sim/collision.ts';
+import { getFlyAimDirection } from './sim/fly-physics.ts';
+import { ESCAPE_WINDOW_POS, FlyVsLizardSim } from './sim/lizard-ai.ts';
 
 declare global {
   interface Window {
     OWA?: {
       score?: (value: number, opts?: { unit?: string; board?: string }) => void;
     };
-    __LOFT_WHOOP__?: Record<string, unknown>;
+    __BUZZ_OUT__?: Record<string, unknown>;
   }
 }
 
-function formatLapMs(ms: number): string {
-  const safe = Math.max(0, Math.round(ms));
-  const mins = Math.floor(safe / 60000);
-  const secs = Math.floor((safe % 60000) / 1000);
-  const millis = safe % 1000;
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(millis).padStart(3, '0')}`;
-}
+const STORAGE_BEST_ESCAPE_MS = 'buzz_out_best_escape_ms_v1';
+const STORAGE_BEST_ENDLESS = 'buzz_out_best_endless_v1';
 
-function formatCountdown(sec: number): string {
+function formatTime(sec: number): string {
   const s = Math.max(0, sec);
   const mins = Math.floor(s / 60);
   const rem = s - mins * 60;
@@ -66,73 +42,130 @@ function submitOwaScore(value: number, unit: 'ms' | 'pts', board: string): void 
   }
 }
 
-function applyMedalStyle(el: HTMLElement, medal: MedalTier): void {
-  el.textContent = medal === 'NONE' ? 'FIN' : medal;
-  el.classList.remove('ace', 'silver', 'bronze');
-  if (medal === 'ACE') el.classList.add('ace');
-  else if (medal === 'SILVER') el.classList.add('silver');
-  else if (medal === 'BRONZE') el.classList.add('bronze');
+function loadNumber(key: string): number | null {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveNumber(key: string, val: number): void {
+  try {
+    window.localStorage.setItem(key, String(Math.round(val)));
+  } catch {
+    // Ignore storage restriction
+  }
+}
+
+/**
+ * Pulls the third-person camera forward along fly -> idealCam ray if any wall or furniture OBB sits in between.
+ * Keeps the camera cleanly inside the sunlit loft with zero wall-clipping and zero horizon roll!
+ */
+function computeSafeChaseCameraPos(
+  flyPos: Vec3Tuple,
+  idealPos: Vec3Tuple,
+  shell: RoomShell,
+  manifest: LoftManifest,
+  out: THREE.Vector3,
+): THREE.Vector3 {
+  const dx = idealPos[0] - flyPos[0];
+  const dy = idealPos[1] - flyPos[1];
+  const dz = idealPos[2] - flyPos[2];
+  const steps = 10;
+  let safeT = 1.0;
+
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const px = flyPos[0] + dx * t;
+    const py = flyPos[1] + dy * t;
+    const pz = flyPos[2] + dz * t;
+
+    const wallMargin = 0.14;
+    if (
+      px < shell.min[0] + wallMargin ||
+      px > shell.max[0] - wallMargin ||
+      py < shell.min[1] + 0.12 ||
+      py > shell.max[1] - wallMargin ||
+      pz < shell.min[2] + wallMargin ||
+      pz > shell.max[2] - wallMargin
+    ) {
+      safeT = Math.max(0.18, (i - 1) / steps);
+      break;
+    }
+
+    let blocked = false;
+    for (let c = 0; c < manifest.colliders.length; c++) {
+      const hit = pointToOBB(px, py, pz, manifest.colliders[c]);
+      if (hit.dist < 0.10) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) {
+      safeT = Math.max(0.18, (i - 1) / steps);
+      break;
+    }
+  }
+
+  return out.set(flyPos[0] + dx * safeT, flyPos[1] + dy * safeT, flyPos[2] + dz * safeT);
 }
 
 async function boot(): Promise<void> {
   const canvas = document.getElementById('viewport') as HTMLCanvasElement;
   const titleOverlay = document.getElementById('title-overlay')!;
-  const titlePbTag = document.getElementById('title-pb-tag')!;
-  const titleTrackSelector = document.getElementById('title-track-selector')!;
-  const armBtn = document.getElementById('arm-btn') as HTMLButtonElement;
-  const loadTrack = document.getElementById('load-track')!;
+  const titleBestTag = document.getElementById('title-best-tag')!;
+  const playBtn = document.getElementById('play-btn') as HTMLButtonElement;
+  const loadBar = document.getElementById('load-bar')!;
   const loadFill = document.getElementById('load-fill') as HTMLDivElement;
 
-  const osd = document.getElementById('osd')!;
-  const osdModeLabel = document.getElementById('osd-mode-label')!;
-  const osdProgress = document.getElementById('osd-progress')!;
-  const osdTimer = document.getElementById('osd-timer')!;
-  const osdDelta = document.getElementById('osd-delta')!;
-  const osdSubRow = document.getElementById('osd-sub-row')!;
-  const osdRec = document.getElementById('osd-rec')!;
-  const osdBest = document.getElementById('osd-best')!;
-  const osdTargetLabel = document.getElementById('osd-target-label')!;
-  const osdComboWrap = document.getElementById('osd-combo-bar-wrap')!;
-  const osdMultBadge = document.getElementById('osd-mult-badge')!;
-  const osdComboFill = document.getElementById('osd-combo-fill') as HTMLDivElement;
-  const horizonGroup = document.getElementById('horizon-group')!;
-  const osdDanger = document.getElementById('osd-danger')!;
-  const osdCallout = document.getElementById('osd-callout')!;
-  const osdTurtleWarn = document.getElementById('osd-turtle-warn')!;
-  const osdBatt = document.getElementById('osd-batt')!;
-  const osdFlightBadge = document.getElementById('osd-flight-badge')!;
-  const osdFeedBadge = document.getElementById('osd-feed-badge')!;
-  const osdArmedLine = document.getElementById('osd-armed-line')!;
-  const osdSpeed = document.getElementById('osd-speed')!;
-  const osdAlt = document.getElementById('osd-alt')!;
-  const osdThrFill = document.getElementById('osd-thr-fill') as HTMLDivElement;
-  const osdKeyStrip = document.getElementById('osd-key-strip')!;
+  const hud = document.getElementById('hud')!;
+  const hudModeTag = document.getElementById('hud-mode-tag')!;
+  const hudSnacksLabel = document.getElementById('hud-snacks-label')!;
+  const hudSnackPips = document.getElementById('hud-snack-pips')!;
+  const hudObjective = document.getElementById('hud-objective')!;
+  const hudTimer = document.getElementById('hud-timer')!;
+  const hudScore = document.getElementById('hud-score')!;
+  const hudCombo = document.getElementById('hud-combo')!;
+  const hudThreat = document.getElementById('hud-threat')!;
+  const hudCallout = document.getElementById('hud-callout')!;
+  const staminaFill = document.getElementById('stamina-fill') as HTMLDivElement;
+  const mouseLockHint = document.getElementById('mouse-lock-hint')!;
+  const hudControlsStrip = document.getElementById('hud-controls-strip')!;
 
-  const lapCelebration = document.getElementById('lap-celebration')!;
-  const lapMedalEmblem = document.getElementById('lap-medal-emblem')!;
-  const lapCelTitle = document.getElementById('lap-cel-title')!;
-  const lapCelTime = document.getElementById('lap-cel-time')!;
-  const lapCelMeta = document.getElementById('lap-cel-meta')!;
+  const btnHudCam = document.getElementById('btn-hud-cam')!;
+  const btnHudMute = document.getElementById('btn-hud-mute')!;
+  const btnHudPause = document.getElementById('btn-hud-pause')!;
 
-  const pauseOverlay = document.getElementById('pause-overlay')!;
-  const pauseHeading = document.getElementById('pause-heading')!;
-  const finishCard = document.getElementById('finish-card')!;
-  const finishMedalEmblem = document.getElementById('finish-medal-emblem')!;
-  const finishMain = document.getElementById('finish-main')!;
-  const finishSub = document.getElementById('finish-sub')!;
-  const btnResume = document.getElementById('btn-resume')!;
-  const btnRestart = document.getElementById('btn-restart')!;
-  const btnToggleFlight = document.getElementById('btn-toggle-flight')!;
-  const btnToggleFeed = document.getElementById('btn-toggle-feed')!;
-  const btnToggleGuards = document.getElementById('btn-toggle-guards')!;
-  const btnToggleMute = document.getElementById('btn-toggle-mute')!;
+  const waypointPip = document.getElementById('waypoint-pip')!;
+  const waypointLabel = document.getElementById('waypoint-label')!;
+  const reticle = document.getElementById('reticle')!;
+  const reticleWarnRing = document.getElementById('reticle-warn-ring')!;
+
+  const modalOverlay = document.getElementById('modal-overlay')!;
+  const modalBadge = document.getElementById('modal-badge')!;
+  const modalTitle = document.getElementById('modal-title')!;
+  const modalSubtitle = document.getElementById('modal-subtitle')!;
+  const modalStats = document.getElementById('modal-stats')!;
+  const statTime = document.getElementById('stat-time')!;
+  const statScore = document.getElementById('stat-score')!;
+  const statSnacks = document.getElementById('stat-snacks')!;
+  const statDodges = document.getElementById('stat-dodges')!;
+  const modalPrimaryBtn = document.getElementById('modal-primary-btn')!;
+  const modalRetryBtn = document.getElementById('modal-retry-btn')!;
+  const modalCamBtn = document.getElementById('modal-cam-btn')!;
+  const modalMuteBtn = document.getElementById('modal-mute-btn')!;
+  const modalMenuBtn = document.getElementById('modal-menu-btn')!;
 
   const setProgress = (pct: number, label?: string) => {
-    loadFill.style.width = `${Math.min(100, Math.max(4, pct))}%`;
-    if (label) armBtn.textContent = label;
+    loadFill.style.width = `${Math.min(100, Math.max(6, pct))}%`;
+    if (label) playBtn.textContent = label;
   };
 
-  // 1. WebGL2 Linear HDR Renderer (Tone mapping handled by Blender AgX FpvOpticsPass!)
+  // 1. Clean WebGL2 Renderer (AgX tone mapping in SunlitCinemaPass, ZERO barrel warp!)
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: false,
@@ -147,22 +180,18 @@ async function boot(): Promise<void> {
   renderer.shadowMap.type = THREE.PCFShadowMap;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x0d0b09);
+  scene.background = new THREE.Color(0x14110e);
 
-  // 84° vertical FOV on 16:9 == authentic ~116° horizontal 2.1mm Tiny-Whoop FPV lens!
-  const camera = new THREE.PerspectiveCamera(84, window.innerWidth / window.innerHeight, 0.02, 65);
+  // Comfortable natural 65° FOV — zero fisheye distortion, zero headaches!
+  const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.04, 65);
+  camera.rotation.order = 'YXZ';
   scene.add(camera);
 
-  const cockpit = new WhoopCockpitView();
-  cockpit.setVisible(false);
-  camera.add(cockpit.group);
-
-  // 2. Load Loft Manifest
-  setProgress(10, 'LOADING LOFT MANIFEST...');
+  // 2. Stream Manifest, Cycles Lightmaps, Loft GLB, Fly GLB, Lizard GLB & ElevenLabs Audio in Parallel!
+  setProgress(10, 'LOADING SUNLIT LOFT...');
   const manifestRes = await fetch('./loft_manifest.json');
   const manifest = (await manifestRes.json()) as LoftManifest;
 
-  // 3. Stream Cycles 360° Indoor Specular Probe + Disjoint HDR Lightmaps + loft.glb in parallel!
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();
   const hdrLoader = new HDRLoader();
@@ -171,17 +200,24 @@ async function boot(): Promise<void> {
   const gltfLoader = new GLTFLoader();
   gltfLoader.setDRACOLoader(dracoLoader);
 
-  setProgress(20, 'STREAMING CYCLES GI LIGHTMAPS...');
-  const [envTexRaw, lightmaps, gltf] = await Promise.all([
+  const flyRig = new FlyVisualRig();
+  const lizardRig = new LizardVisualRig();
+  const audio = new FlyAudioEngine();
+
+  setProgress(22, 'STREAMING CREATURES & AUDIO...');
+  const [envTexRaw, lightmaps, loftGltf] = await Promise.all([
     hdrLoader.loadAsync('./hdr/env_loft.hdr'),
     loadCyclesLightMaps(manifest, renderer.capabilities.getMaxAnisotropy(), (done, total) => {
-      setProgress(22 + (done / total) * 28, `LOADING CYCLES GI (${done}/${total})...`);
+      setProgress(24 + (done / total) * 24, `LOADING SUNLIT LIGHTING (${done}/${total})...`);
     }),
     gltfLoader.loadAsync('./models/loft.glb', (evt) => {
       if (evt.total > 0) {
-        setProgress(52 + (evt.loaded / evt.total) * 42, 'LOADING SUNLIT LOFT...');
+        setProgress(50 + (evt.loaded / evt.total) * 35, 'BUILDING DESIGNER LOFT...');
       }
     }),
+    flyRig.load(gltfLoader),
+    lizardRig.load(gltfLoader),
+    audio.preload(),
   ]);
 
   envTexRaw.mapping = THREE.EquirectangularReflectionMapping;
@@ -194,15 +230,15 @@ async function boot(): Promise<void> {
   const sunDir = new THREE.Vector3(...manifest.sun.direction).normalize();
   scene.add(createGoldenSkyDome(sunDir));
 
-  const loftRoot = gltf.scene;
+  const loftRoot = loftGltf.scene;
   loftRoot.name = 'SunlitLoft';
   applyCyclesLightmapsToLoft(loftRoot, manifest, lightmaps);
   scene.add(loftRoot);
 
-  // 4. Calibrated Real-Time Golden Sun (exact match to Blender Cycles sun vector + 2048px shadows)
+  // Calibrated real-time golden afternoon sunlight + crisp shadows
   const sunLight = new THREE.DirectionalLight(
     new THREE.Color(...manifest.sun.color),
-    manifest.sun.intensity * 1.15,
+    manifest.sun.intensity * 1.12,
   );
   sunLight.target.position.set(-0.3, 0.9, 0.0);
   sunLight.position.copy(sunLight.target.position).addScaledVector(sunDir, 15.0);
@@ -216,7 +252,7 @@ async function boot(): Promise<void> {
   sunLight.shadow.camera.bottom = -5.4;
   sunLight.shadow.bias = -0.00025;
   sunLight.shadow.normalBias = 0.012;
-  sunLight.shadow.radius = 2.2;
+  sunLight.shadow.radius = 2.0;
   scene.add(sunLight);
   scene.add(sunLight.target);
 
@@ -238,231 +274,179 @@ async function boot(): Promise<void> {
   chandelierLight.position.set(...manifest.chandelierLight.position);
   scene.add(chandelierLight);
 
-  const dynamicFill = new THREE.HemisphereLight(0xfff1dc, 0x7d6348, 0.26);
-  scene.add(dynamicFill);
+  scene.add(new THREE.HemisphereLight(0xfff1dc, 0x7d6348, 0.30));
 
-  // Miniature 65mm Drone Shadow Proxy casting real moving shadow across parquet & tables
-  const droneShadowMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
-  const droneShadowMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.014, 12), droneShadowMat);
-  droneShadowMesh.castShadow = true;
-  droneShadowMesh.receiveShadow = false;
-  scene.add(droneShadowMesh);
-
-  // 5. Atmosphere (Parisian Golden Sky, Dual-Layer Volumetric Sunbeams, Prop-Wash Dust Motes, Impact Sparks)
   const atmosphere = createLoftAtmosphere(manifest);
   scene.add(atmosphere.group);
 
-  // 6. Dual-Track Circuit Setup (Track 1: Grand Loft 12G | Track 2: Micro Slalom 8G)
-  const tracks = buildTracks(manifest);
-  const trackParGhosts: Record<TrackId, GhostRecording> = {
-    'grand-loft': buildStudioParGhost(
-      manifest.startPad.position,
-      tracks['grand-loft'].gates,
-      tracks['grand-loft'].parSec,
-      'GOLD PAR',
-    ),
-    'micro-slalom': buildStudioParGhost(
-      manifest.startPad.position,
-      tracks['micro-slalom'].gates,
-      tracks['micro-slalom'].parSec,
-      'GOLD PAR',
-    ),
-  };
+  const interactables = new LoftInteractablesVisuals();
+  scene.add(interactables.group);
+  scene.add(flyRig.group);
+  scene.add(flyRig.trailGroup);
+  scene.add(lizardRig.group);
+  scene.add(lizardRig.tongueGroup);
 
-  let activeTrackId: TrackId = 'grand-loft';
-  let activeTrack: TrackDefinition = tracks[activeTrackId];
-
-  const makeGateSessionForTrack = (track: TrackDefinition): GateAttackSession => {
-    const saved = loadPersonalBestGhost(track.storageKey);
-    const par = trackParGhosts[track.id];
-    return new GateAttackSession(
-      track.gates,
-      saved ?? par,
-      saved ? saved.lapMs : null,
-      track.medalsMs,
-    );
-  };
-
-  let gateSession = makeGateSessionForTrack(activeTrack);
-  const freestyleSession = new FreestyleSession(manifest.freestyleGaps);
-
-  const courseVisuals = new RaceCourseVisuals(activeTrack.gates);
-  scene.add(courseVisuals.group);
-
-  // 7. FPV Optical Post-Processing
-  const post = createFpvPostPipeline(renderer, scene, camera);
-
-  // 8. Input & Procedural 4-Motor Audio
-  const input = new WhoopInputController(canvas);
-  const audio = new WhoopAudio();
-
-  const shell = {
+  const shell: RoomShell = {
     min: [
       Math.min(manifest.roomBounds.min[0], manifest.roomBounds.max[0]),
       Math.min(manifest.roomBounds.min[1], manifest.roomBounds.max[1]),
       Math.min(manifest.roomBounds.min[2], manifest.roomBounds.max[2]),
-    ] as Vec3Tuple,
+    ],
     max: [
       Math.max(manifest.roomBounds.min[0], manifest.roomBounds.max[0]),
       Math.max(manifest.roomBounds.min[1], manifest.roomBounds.max[1]),
       Math.max(manifest.roomBounds.min[2], manifest.roomBounds.max[2]),
-    ] as Vec3Tuple,
+    ],
   };
+
+  const sim = new FlyVsLizardSim(shell, manifest.colliders, 'escape');
+  interactables.syncSnacks(sim.snacks);
+
+  // Pre-compile WebGL shaders at startup so pickups & strikes NEVER cause a frame stall!
+  setProgress(92, 'WARMING SHADERS...');
+  renderer.compile(scene, camera);
+
+  const post = createCinemaPostPipeline(renderer, scene, camera);
+  const input = new FlyInputController(canvas);
 
   // Application State
-  let gameMode: GameMode = 'gate-attack';
-  let flightMode: FlightMode = 'angle';
-  let feedMode: FeedMode = 'hd';
-  let guardsVisible = true;
-  let cameraTiltDeg = 25;
-  let screenState: 'title' | 'playing' | 'paused' = 'title';
-  let whoopState: WhoopState = createInitialWhoopState(manifest.startPad.position, manifest.startPad.yawRad);
-
-  let simAccum = 0;
-  let elapsedTime = 0;
-  let cameraShake = 0;
-  let impactFlash = 0;
+  let selectedMode: GameMode = 'escape';
+  let screenState: 'title' | 'playing' | 'paused' | 'caught' | 'escaped' = 'title';
+  let cameraView: CameraViewMode = 'third-person';
+  let elapsedClock = 0;
   let calloutText = '';
-  let calloutClass = '';
+  let calloutGreen = false;
   let calloutUntil = 0;
-  let lapCelebrationUntil = 0;
-  let freestylePeakMult = 1;
+  let caughtModalDelay = 0;
+  let lastSnackPipSig = '';
+  let qaCameraOverride: { pos: Vec3Tuple; target: Vec3Tuple; fov?: number } | null = null;
 
-  let qaOverride: {
-    pos: Vec3Tuple;
-    target: Vec3Tuple;
-    fov: number;
-    rollRad?: number;
-    ghostTimeSec?: number;
-  } | null = null;
-
-  const showCallout = (text: string, cls: '' | 'gold' | 'green' = '', durationSec = 2.0) => {
-    calloutText = text;
-    calloutClass = cls;
-    calloutUntil = elapsedTime + durationSec;
-  };
-
-  const showLapBanner = (opts: {
-    medal: MedalTier;
-    isNewPB: boolean;
-    lapMs: number;
-    lapDeltaMs: number | null;
-    bestSplitDeltaMs: number | null;
-    bestSplitGateLabel: string | null;
-  }) => {
-    applyMedalStyle(lapMedalEmblem, opts.medal);
-    lapCelTitle.textContent = opts.isNewPB ? `NEW PB · ${activeTrack.name}` : `${activeTrack.name} LAP COMPLETE`;
-    const deltaHtml =
-      opts.lapDeltaMs !== null
-        ? `<span class="lap-cel-delta ${opts.lapDeltaMs <= 0 ? 'ahead' : 'behind'}">${opts.lapDeltaMs <= 0 ? '' : '+'}${(opts.lapDeltaMs / 1000).toFixed(2)}s</span>`
-        : '';
-    lapCelTime.innerHTML = `${formatLapMs(opts.lapMs)} ${deltaHtml}`;
-    const splitStr =
-      opts.bestSplitGateLabel && opts.bestSplitDeltaMs !== null
-        ? `BEST SPLIT: ${opts.bestSplitGateLabel.toUpperCase()} ${opts.bestSplitDeltaMs <= 0 ? '' : '+'}${(opts.bestSplitDeltaMs / 1000).toFixed(2)}s · `
-        : '';
-    lapCelMeta.textContent = `${splitStr}[R] INSTANT HOTLAP`;
-    lapCelebrationUntil = elapsedTime + 4.8;
-    lapCelebration.classList.remove('hidden');
-  };
-
-  const updateTitlePbBanner = () => {
-    if (gateSession.bestLapMs !== null) {
-      titlePbTag.textContent = `${activeTrack.name} PB ${formatLapMs(gateSession.bestLapMs)}`;
+  const updateTitleBestBadge = () => {
+    if (selectedMode === 'escape') {
+      const bestMs = loadNumber(STORAGE_BEST_ESCAPE_MS);
+      titleBestTag.textContent = bestMs ? `BEST ESCAPE: ${formatTime(bestMs / 1000)}` : 'ESCAPE PAR: 00:38.0';
     } else {
-      titlePbTag.textContent = `${activeTrack.name} PAR ${formatLapMs(activeTrack.parSec * 1000)}`;
+      const bestPts = loadNumber(STORAGE_BEST_ENDLESS);
+      titleBestTag.textContent = bestPts ? `BEST SCORE: ${bestPts.toLocaleString()} PTS` : 'ENDLESS HIGH SCORE';
     }
   };
 
-  const selectTrack = (trackId: TrackId) => {
-    activeTrackId = trackId;
-    activeTrack = tracks[trackId];
-    gateSession = makeGateSessionForTrack(activeTrack);
-    courseVisuals.setGates(activeTrack.gates);
-    updateTitlePbBanner();
-    syncMenuLabels();
-  };
-
-  const syncMenuLabels = () => {
-    btnToggleFlight.textContent = flightMode === 'angle' ? 'FLIGHT: ANGLE ASSIST' : 'FLIGHT: FULL ACRO';
-    btnToggleFeed.textContent = feedMode === 'hd' ? 'OPTICS: HD DIGITAL' : 'OPTICS: ANALOG DVR';
-    btnToggleGuards.textContent = guardsVisible ? 'PROP GUARDS: ON' : 'PROP GUARDS: OFF';
-    btnToggleMute.textContent = audio.isMuted() ? 'AUDIO: MUTED' : 'AUDIO: ON';
-    titleTrackSelector.classList.toggle('hidden', gameMode !== 'gate-attack');
-    document.querySelectorAll<HTMLButtonElement>('.mode-pill, .mode-switch').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.mode === gameMode);
+  const syncLabels = () => {
+    const camLabel = cameraView === 'third-person' ? '3RD PERSON' : '1ST PERSON';
+    btnHudCam.textContent = `[V] ${camLabel}`;
+    modalCamBtn.textContent = `CAMERA: ${camLabel}`;
+    const muted = audio.isMuted();
+    btnHudMute.textContent = muted ? '[M] MUTED' : '[M] AUDIO';
+    modalMuteBtn.textContent = muted ? 'AUDIO: MUTED' : 'AUDIO: ON';
+    document.querySelectorAll<HTMLButtonElement>('.mode-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.mode === selectedMode);
     });
-    document.querySelectorAll<HTMLButtonElement>('.track-pill, .track-switch').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.track === activeTrackId);
-    });
+    updateTitleBestBadge();
   };
 
-  const resetDroneToPad = (playChime = true) => {
-    whoopState = createInitialWhoopState(manifest.startPad.position, manifest.startPad.yawRad);
-    simAccum = 0;
-    cameraShake = 0;
-    impactFlash = 0;
-    lapCelebrationUntil = 0;
-    lapCelebration.classList.add('hidden');
-    freestylePeakMult = 1;
-    if (gameMode === 'gate-attack') {
-      gateSession.reset(true);
-      courseVisuals.resetGhostTrail();
-    } else if (gameMode === 'freestyle') {
-      freestyleSession.reset();
-    }
-    if (playChime) audio.playArmChime();
+  const showCallout = (text: string, green = false, duration = 2.0) => {
+    calloutText = text;
+    calloutGreen = green;
+    calloutUntil = elapsedClock + duration;
   };
 
-  const startFlight = (mode?: GameMode, trackId?: TrackId) => {
-    if (trackId && trackId !== activeTrackId) {
-      selectTrack(trackId);
+  const showModal = (kind: 'paused' | 'caught' | 'escaped') => {
+    document.exitPointerLock?.();
+    modalOverlay.classList.remove('hidden');
+    modalBadge.classList.remove('caught', 'escaped');
+    reticle.classList.add('hidden');
+    waypointPip.classList.add('hidden');
+
+    if (kind === 'paused') {
+      modalBadge.textContent = 'PAUSED';
+      modalTitle.textContent = 'FLIGHT PAUSED';
+      modalSubtitle.textContent = 'Move your mouse smoothly to steer; Shift or Right-Click triggers Buzz-Dash.';
+      modalStats.classList.add('hidden');
+      modalPrimaryBtn.textContent = 'RESUME';
+    } else if (kind === 'caught') {
+      modalBadge.textContent = 'GULP!';
+      modalBadge.classList.add('caught');
+      modalTitle.textContent = 'SNATCHED BY REX!';
+      modalSubtitle.textContent =
+        sim.stats.windowUnlocked
+          ? 'So close to the sunlit window! Watch Rex’s glowing orange throat and tap Shift right before he snaps.'
+          : 'When Rex crouches and his orange throat inflates, dodge sideways or tap Shift (Buzz-Dash)!';
+      modalStats.classList.remove('hidden');
+      statTime.textContent = formatTime(sim.stats.elapsedSec);
+      statScore.textContent = sim.stats.score.toLocaleString();
+      statSnacks.textContent =
+        sim.stats.mode === 'escape'
+          ? `${sim.stats.snacksEaten}/${sim.stats.snacksRequired}`
+          : String(sim.stats.snacksEaten);
+      statDodges.textContent = String(sim.stats.closeCalls);
+      modalPrimaryBtn.textContent = 'FLY AGAIN';
+    } else {
+      modalBadge.textContent = `ESCAPED · ${sim.stats.medal} MEDAL`;
+      modalBadge.classList.add('escaped');
+      modalTitle.textContent = 'OUT INTO THE SUN!';
+      modalSubtitle.textContent = 'You outflew Rex’s sticky tongue and escaped the sunlit loft!';
+      modalStats.classList.remove('hidden');
+      statTime.textContent = formatTime(sim.stats.elapsedSec);
+      statScore.textContent = sim.stats.score.toLocaleString();
+      statSnacks.textContent = `${sim.stats.snacksEaten}/${sim.stats.snacksRequired}`;
+      statDodges.textContent = String(sim.stats.closeCalls);
+      modalPrimaryBtn.textContent = 'PLAY AGAIN';
     }
-    if (mode) gameMode = mode;
-    qaOverride = null;
-    osdKeyStrip.classList.remove('hidden');
+    syncLabels();
+  };
+
+  const startGame = (mode: GameMode = selectedMode) => {
+    selectedMode = mode;
+    qaCameraOverride = null;
+    sim.reset(mode);
+    interactables.syncSnacks(sim.snacks);
+    flyRig.resetTrail(sim.fly.position);
+    input.clearAccumulators();
     audio.init();
-    audio.resume();
-    audio.setArmed(true);
+    audio.setActive(true);
+
     screenState = 'playing';
+    caughtModalDelay = 0;
+    lastSnackPipSig = '';
     titleOverlay.classList.add('hidden');
-    pauseOverlay.classList.add('hidden');
-    finishCard.classList.add('hidden');
-    osd.classList.remove('hidden');
-    cockpit.setVisible(guardsVisible);
-    resetDroneToPad(true);
-    syncMenuLabels();
-    // Request pointer lock opportunistically — keyboard-only WASD + Q/E + Space/Shift always works regardless!
+    modalOverlay.classList.add('hidden');
+    hud.classList.remove('hidden');
+    reticle.classList.remove('hidden');
+    hudControlsStrip.classList.remove('hidden');
+    syncLabels();
+    showCallout(mode === 'escape' ? 'EAT 6 SNACKS — DODGE REX!' : 'ENDLESS SWARM — DON’T GET EATEN!', false, 2.5);
+
     try {
       canvas.requestPointerLock?.();
     } catch {
-      // Ignore pointer lock rejection; keyboard flight remains 100% responsive
+      // Fallback drag + Q/E remains active
     }
   };
 
-  const setPaused = (
-    paused: boolean,
-    customHeading?: string,
-    finishData?: { medal: MedalTier; main: string; sub: string },
-  ) => {
-    if (screenState === 'title') return;
-    screenState = paused ? 'paused' : 'playing';
-    pauseOverlay.classList.toggle('hidden', !paused);
-    audio.setArmed(!paused);
-    if (paused) {
-      document.exitPointerLock?.();
-      pauseHeading.textContent = customHeading ?? 'FLIGHT PAUSED';
-      if (finishData) {
-        applyMedalStyle(finishMedalEmblem, finishData.medal);
-        finishMain.textContent = finishData.main;
-        finishSub.textContent = finishData.sub;
-        finishCard.classList.remove('hidden');
-      } else {
-        finishCard.classList.add('hidden');
-      }
-      syncMenuLabels();
-    } else {
-      audio.resume();
+  const returnToTitle = () => {
+    document.exitPointerLock?.();
+    qaCameraOverride = null;
+    screenState = 'title';
+    audio.setActive(false);
+    hud.classList.add('hidden');
+    reticle.classList.add('hidden');
+    waypointPip.classList.add('hidden');
+    modalOverlay.classList.add('hidden');
+    titleOverlay.classList.remove('hidden');
+    syncLabels();
+  };
+
+  const togglePause = () => {
+    if (screenState === 'playing') {
+      screenState = 'paused';
+      audio.setActive(false);
+      showModal('paused');
+    } else if (screenState === 'paused') {
+      screenState = 'playing';
+      modalOverlay.classList.add('hidden');
+      reticle.classList.remove('hidden');
+      audio.setActive(true);
+      input.clearAccumulators();
       try {
         canvas.requestPointerLock?.();
       } catch {
@@ -471,60 +455,41 @@ async function boot(): Promise<void> {
     }
   };
 
-  // Wire UI Buttons
-  document.querySelectorAll<HTMLButtonElement>('.mode-pill').forEach((btn) => {
+  // Wire Buttons
+  document.querySelectorAll<HTMLButtonElement>('.mode-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      gameMode = (btn.dataset.mode as GameMode) ?? 'gate-attack';
-      syncMenuLabels();
+      selectedMode = (btn.dataset.mode as GameMode) ?? 'escape';
+      syncLabels();
     });
   });
-  document.querySelectorAll<HTMLButtonElement>('.track-pill').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const tid = (btn.dataset.track as TrackId) ?? 'grand-loft';
-      selectTrack(tid);
-    });
+  playBtn.addEventListener('click', () => startGame(selectedMode));
+  btnHudCam.addEventListener('click', () => {
+    cameraView = cameraView === 'third-person' ? 'first-person' : 'third-person';
+    syncLabels();
   });
-  document.querySelectorAll<HTMLButtonElement>('.mode-switch').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      startFlight((btn.dataset.mode as GameMode) ?? 'gate-attack');
-    });
-  });
-  document.querySelectorAll<HTMLButtonElement>('.track-switch').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const tid = (btn.dataset.track as TrackId) ?? 'grand-loft';
-      startFlight('gate-attack', tid);
-    });
-  });
-
-  armBtn.addEventListener('click', () => startFlight());
-  btnResume.addEventListener('click', () => {
-    if (gameMode === 'freestyle' && freestyleSession.finished) {
-      startFlight('freestyle');
-    } else {
-      setPaused(false);
-    }
-  });
-  btnRestart.addEventListener('click', () => startFlight(gameMode));
-  btnToggleFlight.addEventListener('click', () => {
-    flightMode = flightMode === 'angle' ? 'acro' : 'angle';
-    syncMenuLabels();
-  });
-  btnToggleFeed.addEventListener('click', () => {
-    feedMode = feedMode === 'hd' ? 'dvr' : 'hd';
-    syncMenuLabels();
-  });
-  btnToggleGuards.addEventListener('click', () => {
-    guardsVisible = !guardsVisible;
-    cockpit.setVisible(guardsVisible && screenState === 'playing');
-    syncMenuLabels();
-  });
-  btnToggleMute.addEventListener('click', () => {
+  btnHudMute.addEventListener('click', () => {
     audio.setMuted(!audio.isMuted());
-    syncMenuLabels();
+    syncLabels();
   });
+  btnHudPause.addEventListener('click', () => togglePause());
+
+  modalPrimaryBtn.addEventListener('click', () => {
+    if (screenState === 'paused') togglePause();
+    else startGame(selectedMode);
+  });
+  modalRetryBtn.addEventListener('click', () => startGame(selectedMode));
+  modalCamBtn.addEventListener('click', () => {
+    cameraView = cameraView === 'third-person' ? 'first-person' : 'third-person';
+    syncLabels();
+  });
+  modalMuteBtn.addEventListener('click', () => {
+    audio.setMuted(!audio.isMuted());
+    syncLabels();
+  });
+  modalMenuBtn.addEventListener('click', () => returnToTitle());
 
   canvas.addEventListener('click', () => {
-    if (screenState === 'playing' && document.pointerLockElement !== canvas) {
+    if (screenState === 'playing' && !input.isPointerLocked()) {
       try {
         canvas.requestPointerLock?.();
       } catch {
@@ -534,61 +499,29 @@ async function boot(): Promise<void> {
     }
   });
 
-  // Global Gameplay Hotkeys
   window.addEventListener('keydown', (e) => {
     if (e.repeat) return;
     if (screenState === 'title') {
-      if (e.code === 'Enter' || e.code === 'Space') {
-        if (!armBtn.disabled) {
-          e.preventDefault();
-          startFlight();
-        }
+      if ((e.code === 'Enter' || e.code === 'Space') && !playBtn.disabled) {
+        e.preventDefault();
+        startGame(selectedMode);
       }
       return;
     }
-
-    switch (e.code) {
-      case 'KeyP':
-      case 'Escape':
+    if (e.code === 'KeyP' || e.code === 'Escape') {
+      if (screenState === 'playing' || screenState === 'paused') {
         e.preventDefault();
-        setPaused(screenState !== 'paused');
-        break;
-      case 'KeyR':
-        if (screenState === 'playing' || screenState === 'paused') {
-          startFlight(gameMode);
-          showCallout('RE-ARMED AT PAD', '', 1.2);
-        }
-        break;
-      case 'Tab':
-        e.preventDefault();
-        flightMode = flightMode === 'angle' ? 'acro' : 'angle';
-        showCallout(flightMode === 'acro' ? 'FULL ACRO MODE' : 'ANGLE ASSIST MODE', 'gold', 1.4);
-        syncMenuLabels();
-        break;
-      case 'KeyV':
-        feedMode = feedMode === 'hd' ? 'dvr' : 'hd';
-        showCallout(feedMode === 'dvr' ? '5.8GHZ ANALOG DVR' : 'HD DIGITAL LINK', '', 1.4);
-        syncMenuLabels();
-        break;
-      case 'KeyG':
-        guardsVisible = !guardsVisible;
-        cockpit.setVisible(guardsVisible && screenState === 'playing');
-        showCallout(guardsVisible ? 'PROP GUARDS ON' : 'CLEAN LENS', '', 1.1);
-        syncMenuLabels();
-        break;
-      case 'KeyM':
-        audio.setMuted(!audio.isMuted());
-        showCallout(audio.isMuted() ? 'AUDIO MUTED' : 'AUDIO ACTIVE', '', 1.1);
-        syncMenuLabels();
-        break;
-      case 'BracketRight':
-        cameraTiltDeg = Math.min(40, cameraTiltDeg + 5);
-        showCallout(`CAM TILT ${cameraTiltDeg}°`, '', 1.0);
-        break;
-      case 'BracketLeft':
-        cameraTiltDeg = Math.max(10, cameraTiltDeg - 5);
-        showCallout(`CAM TILT ${cameraTiltDeg}°`, '', 1.0);
-        break;
+        togglePause();
+      }
+    } else if (e.code === 'KeyR') {
+      startGame(selectedMode);
+    } else if (e.code === 'KeyV') {
+      cameraView = cameraView === 'third-person' ? 'first-person' : 'third-person';
+      showCallout(cameraView === 'third-person' ? '3RD PERSON CHASE VIEW' : '1ST PERSON FLY VIEW', false, 1.3);
+      syncLabels();
+    } else if (e.code === 'KeyM') {
+      audio.setMuted(!audio.isMuted());
+      syncLabels();
     }
   });
 
@@ -601,425 +534,485 @@ async function boot(): Promise<void> {
     post.setSize(window.innerWidth, window.innerHeight, pr);
   });
 
-  updateTitlePbBanner();
-  setProgress(100, 'ARM & FLY');
-  loadTrack.classList.add('hidden');
-  armBtn.disabled = false;
-  syncMenuLabels();
+  // Event Dispatcher -> ElevenLabs Audio, Particles, Callouts & OWA Leaderboard
+  const handleSimEvents = (events: SimEvent[]) => {
+    const rightX = Math.cos(sim.fly.yaw);
+    const rightZ = -Math.sin(sim.fly.yaw);
+    const panFor = (pt?: Vec3Tuple) => {
+      if (!pt) return { pan: 0, dist: 2.0 };
+      const dx = pt[0] - sim.fly.position[0];
+      const dz = pt[2] - sim.fly.position[2];
+      const dist = Math.hypot(dx, pt[1] - sim.fly.position[1], dz);
+      const pan = Math.max(-0.85, Math.min(0.85, (dx * rightX + dz * rightZ) / Math.max(1.2, dist)));
+      return { pan, dist };
+    };
 
-  const camTiltQuat = new THREE.Quaternion();
-  const droneQuatObj = new THREE.Quaternion();
-  const shakeEuler = new THREE.Euler();
-  const shakeQuat = new THREE.Quaternion();
+    for (const ev of events) {
+      switch (ev.type) {
+        case 'snack_eat':
+          audio.playSnackEat(sim.stats.combo);
+          if (ev.position) interactables.triggerBurst(ev.position, 0xffe46b);
+          showCallout(`${(ev.label ?? 'SNACK').toUpperCase()} +${ev.points ?? 100}`, false, 1.4);
+          if (sim.stats.mode === 'endless') {
+            const best = loadNumber(STORAGE_BEST_ENDLESS) ?? 0;
+            if (sim.stats.score > best) saveNumber(STORAGE_BEST_ENDLESS, sim.stats.score);
+            submitOwaScore(sim.stats.score, 'pts', 'endless');
+          }
+          break;
+        case 'fly_dash':
+          audio.playDash();
+          break;
+        case 'fly_bump':
+          audio.playSoftBump(ev.speed ?? 1.0);
+          break;
+        case 'lizard_hiss': {
+          const r = panFor(ev.position);
+          audio.playLizardHiss(r.pan, r.dist);
+          break;
+        }
+        case 'lizard_step': {
+          const r = panFor(ev.position);
+          audio.playLizardStep(r.pan, r.dist);
+          break;
+        }
+        case 'tongue_snap': {
+          const r = panFor(ev.position);
+          audio.playTongueSnap(r.pan, r.dist);
+          break;
+        }
+        case 'close_call':
+          audio.playCloseCall();
+          interactables.triggerBurst(sim.fly.position, 0x7effc6);
+          showCallout(`${ev.label ?? 'CLOSE CALL!'} +${ev.points ?? 150}`, true, 1.6);
+          break;
+        case 'window_unlocked':
+          audio.playWindowUnlock();
+          interactables.triggerBurst(ESCAPE_WINDOW_POS, 0x7effc6);
+          showCallout('ESCAPE WINDOW OPEN — FLY TO THE SUNLIGHT!', true, 3.2);
+          break;
+        case 'fly_caught':
+          audio.playCaught();
+          screenState = 'caught';
+          caughtModalDelay = 0.82;
+          if (sim.stats.mode === 'endless') {
+            const best = loadNumber(STORAGE_BEST_ENDLESS) ?? 0;
+            if (sim.stats.score > best) saveNumber(STORAGE_BEST_ENDLESS, sim.stats.score);
+            submitOwaScore(sim.stats.score, 'pts', 'endless');
+          }
+          break;
+        case 'fly_escaped': {
+          audio.playEscapeWin();
+          audio.setActive(false);
+          screenState = 'escaped';
+          const ms = Math.round(sim.stats.elapsedSec * 1000);
+          const bestMs = loadNumber(STORAGE_BEST_ESCAPE_MS);
+          if (!bestMs || ms < bestMs) saveNumber(STORAGE_BEST_ESCAPE_MS, ms);
+          submitOwaScore(ms, 'ms', 'escape-time');
+          submitOwaScore(sim.stats.score, 'pts', 'escape-score');
+          showModal('escaped');
+          break;
+        }
+      }
+    }
+  };
 
-  // QA Inspection Hook
-  window.__LOFT_WHOOP__ = {
+  // Update clean diegetic HUD + screen-space waypoint pip
+  const tmpProj = new THREE.Vector3();
+  const updateHud = () => {
+    hudModeTag.textContent = sim.stats.mode === 'escape' ? 'ESCAPE RUN' : 'ENDLESS SWARM';
+    hudSnacksLabel.textContent =
+      sim.stats.mode === 'escape'
+        ? `SNACKS ${sim.stats.snacksEaten} / ${sim.stats.snacksRequired}`
+        : `SNACKS ${sim.stats.snacksEaten}`;
+
+    // Diff snack pips cleanly so DOM only mutates on snack eat
+    const pipSig = `${sim.stats.mode}:${sim.stats.snacksEaten}:${sim.stats.snacksRequired}`;
+    if (pipSig !== lastSnackPipSig) {
+      lastSnackPipSig = pipSig;
+      if (sim.stats.mode === 'escape') {
+        let html = '';
+        for (let i = 0; i < sim.stats.snacksRequired; i++) {
+          html += `<span class="snack-pip${i < sim.stats.snacksEaten ? ' done' : ''}"></span>`;
+        }
+        hudSnackPips.innerHTML = html;
+      } else {
+        hudSnackPips.innerHTML = '';
+      }
+    }
+
+    if (sim.stats.mode === 'escape' && sim.stats.windowUnlocked) {
+      hudObjective.textContent = 'WINDOW OPEN! Dash out into the sunlight!';
+      hudObjective.classList.add('escape-ready');
+    } else if (sim.stats.mode === 'escape') {
+      const left = Math.max(0, sim.stats.snacksRequired - sim.stats.snacksEaten);
+      hudObjective.textContent = `Eat ${left} more sugar snack${left === 1 ? '' : 's'} to unlock the window!`;
+      hudObjective.classList.remove('escape-ready');
+    } else {
+      hudObjective.textContent = 'Dodge Rex’s sticky tongue for ×8 combo bonuses!';
+      hudObjective.classList.remove('escape-ready');
+    }
+
+    hudTimer.textContent = formatTime(sim.stats.elapsedSec);
+    hudScore.textContent = `${sim.stats.score.toLocaleString()} PTS`;
+    hudCombo.classList.toggle('hidden', sim.stats.combo <= 1);
+    if (sim.stats.combo > 1) hudCombo.textContent = `×${sim.stats.combo}`;
+
+    // Crisp predator threat badge
+    const liz = sim.lizard;
+    const isAiming = liz.aiState === 'AIM_LOCK' || liz.aiState === 'TONGUE_EXTEND';
+    hudThreat.classList.remove('safe', 'near', 'strike');
+    if (isAiming) {
+      hudThreat.classList.add('strike');
+      hudThreat.textContent = 'TONGUE LOCK — TAP SHIFT TO DODGE!';
+    } else if (liz.distToFly < 3.4) {
+      hudThreat.classList.add('near');
+      hudThreat.textContent = `REX CLOSING IN · ${liz.distToFly.toFixed(1)}M`;
+    } else {
+      hudThreat.classList.add('safe');
+      hudThreat.textContent = `REX STALKING · ${liz.distToFly.toFixed(1)}M`;
+    }
+
+    reticleWarnRing.classList.toggle('active', isAiming);
+    staminaFill.style.width = `${Math.round(sim.fly.stamina * 100)}%`;
+
+    const calloutActive = elapsedClock < calloutUntil && calloutText.length > 0;
+    hudCallout.classList.toggle('hidden', !calloutActive);
+    if (calloutActive) {
+      hudCallout.textContent = calloutText;
+      hudCallout.classList.toggle('green', calloutGreen);
+    }
+
+    mouseLockHint.classList.toggle('hidden', screenState !== 'playing' || input.isPointerLocked() || Boolean(qaCameraOverride));
+
+    // Screen-space objective pip: points to Escape Window if unlocked, else nearest active Snack
+    let targetPos: Vec3Tuple | null = null;
+    let targetName = '';
+    let isEscape = false;
+
+    if (sim.stats.mode === 'escape' && sim.stats.windowUnlocked) {
+      targetPos = ESCAPE_WINDOW_POS;
+      targetName = 'ESCAPE WINDOW';
+      isEscape = true;
+    } else {
+      let bestDist = Infinity;
+      for (const s of sim.snacks) {
+        if (s.collected) continue;
+        const d = Math.hypot(
+          s.position[0] - sim.fly.position[0],
+          s.position[1] - sim.fly.position[1],
+          s.position[2] - sim.fly.position[2],
+        );
+        if (d < bestDist) {
+          bestDist = d;
+          targetPos = s.position;
+          targetName = s.label;
+        }
+      }
+    }
+
+    if (targetPos && screenState === 'playing') {
+      const dist = Math.hypot(
+        targetPos[0] - sim.fly.position[0],
+        targetPos[1] - sim.fly.position[1],
+        targetPos[2] - sim.fly.position[2],
+      );
+      tmpProj.set(targetPos[0], targetPos[1] + 0.22, targetPos[2]).project(camera);
+      const behind = tmpProj.z > 1.0;
+      let sx = (tmpProj.x * 0.5 + 0.5) * window.innerWidth;
+      let sy = (-tmpProj.y * 0.5 + 0.5) * window.innerHeight;
+      if (behind) {
+        sx = window.innerWidth - sx;
+        sy = window.innerHeight - 64;
+      }
+      const padX = 68;
+      const padY = 66;
+      sx = Math.max(padX, Math.min(window.innerWidth - padX, sx));
+      sy = Math.max(padY, Math.min(window.innerHeight - padY, sy));
+      waypointPip.style.left = `${sx.toFixed(1)}px`;
+      waypointPip.style.top = `${sy.toFixed(1)}px`;
+      waypointPip.classList.toggle('escape', isEscape);
+      waypointPip.classList.remove('hidden');
+      waypointLabel.textContent = `${targetName} · ${dist.toFixed(1)}M`;
+    } else {
+      waypointPip.classList.add('hidden');
+    }
+  };
+
+  // QA & Debug Inspection Hook
+  window.__BUZZ_OUT__ = {
     ready: true,
-    manifest,
-    tracks,
-    getState: () => ({ screenState, gameMode, activeTrackId, flightMode, feedMode, guardsVisible, whoopState }),
-    setTitleMode: () => {
-      qaOverride = null;
-      screenState = 'title';
-      titleOverlay.classList.remove('hidden');
-      osd.classList.add('hidden');
-      pauseOverlay.classList.add('hidden');
-      cockpit.setVisible(false);
-    },
-    configureQaShot: (opts: {
-      mode: GameMode;
-      trackId?: TrackId;
-      flightMode?: FlightMode;
-      feedMode?: FeedMode;
-      guards?: boolean;
-      cleanFooter?: boolean;
-      pos: Vec3Tuple;
-      target: Vec3Tuple;
-      fov?: number;
-      rollDeg?: number;
-      activeGate?: number;
-      ghostTimeSec?: number;
-      simSpeed?: number;
-      callout?: string;
-      dangerClose?: boolean;
-      freestyleScore?: number;
-      freestyleMult?: number;
-      showLapMedal?: MedalTier;
-    }) => {
-      if (opts.trackId && opts.trackId !== activeTrackId) {
-        selectTrack(opts.trackId);
-      }
-      gameMode = opts.mode;
-      flightMode = opts.flightMode ?? 'angle';
-      feedMode = opts.feedMode ?? 'hd';
-      guardsVisible = opts.guards ?? true;
-      screenState = 'playing';
-      titleOverlay.classList.add('hidden');
-      pauseOverlay.classList.add('hidden');
-      osd.classList.remove('hidden');
-      osdKeyStrip.classList.toggle('hidden', Boolean(opts.cleanFooter));
-      cockpit.setVisible(guardsVisible);
-      const ghostT = opts.ghostTimeSec ?? 3.6;
-      qaOverride = {
-        pos: opts.pos,
-        target: opts.target,
-        fov: opts.fov ?? 84,
-        rollRad: ((opts.rollDeg ?? 0) * Math.PI) / 180,
-        ghostTimeSec: ghostT,
+    sim,
+    getState: () => {
+      camera.updateMatrixWorld();
+      const rightY = camera.matrixWorld.elements[1];
+      return {
+        screenState,
+        cameraView,
+        fly: sim.fly,
+        lizard: sim.lizard,
+        stats: sim.stats,
+        cameraRollRad: camera.rotation.z,
+        horizonTilt: rightY,
+        cameraFov: camera.fov,
       };
-      whoopState.position = [...opts.pos];
-      whoopState.velocity = [opts.simSpeed ?? 6.8, 0.2, 0];
-      whoopState.throttleOut = 0.64;
-      whoopState.batteryV = 3.96;
-      whoopState.nearestObstacleDist = opts.dangerClose ? 0.14 : 0.45;
-      if (typeof opts.activeGate === 'number') {
-        gateSession.reset(true);
-        gateSession.nextGateIndex = opts.activeGate;
-        gateSession.lapTimeSec = 14.382;
-        gateSession.lastSplitDeltaMs = -340;
-        gateSession.lastSplitTimestamp = elapsedTime;
+    },
+    startGame,
+    setCameraView: (v: CameraViewMode) => {
+      cameraView = v;
+      syncLabels();
+    },
+    configureQaShot: (preset: 'title' | 'chase' | 'tongue_strike' | 'window_escape' | 'first_person' | 'caught' | 'cover') => {
+      qaCameraOverride = null;
+      if (preset === 'title') {
+        returnToTitle();
+        return;
       }
-      // Pre-seed graceful 1.4-second aerodynamic ghost ribbon trail behind ghost drone!
-      const refGhost = gateSession.referenceGhost;
-      const trailSamples: Array<{ pos: Vec3Tuple; quat: [number, number, number, number] }> = [];
-      for (let i = 0; i < 46; i++) {
-        const sampleT = ghostT - (i / 45) * 1.45;
-        trailSamples.push(sampleGhostAtTime(refGhost, sampleT));
-      }
-      courseVisuals.seedGhostTrail(trailSamples);
+      startGame('escape');
+      hudControlsStrip.classList.add('hidden');
+      mouseLockHint.classList.add('hidden');
 
-      if (opts.mode === 'freestyle') {
-        freestyleSession.reset();
-        freestyleSession.timeRemainingSec = 38.4;
-        freestyleSession.bankedScore = opts.freestyleScore ?? 3840;
-        freestyleSession.pendingComboScore = 920;
-        freestyleSession.multiplier = opts.freestyleMult ?? 4;
-        freestyleSession.comboTimerSec = 3.1;
-        freestyleSession.dangerCloseActive = Boolean(opts.dangerClose);
-      }
-      if (opts.showLapMedal) {
-        showLapBanner({
-          medal: opts.showLapMedal,
-          isNewPB: true,
-          lapMs: 27410,
-          lapDeltaMs: -1090,
-          bestSplitDeltaMs: -420,
-          bestSplitGateLabel: 'Dining Underpass',
-        });
-      } else {
-        lapCelebrationUntil = 0;
-        lapCelebration.classList.add('hidden');
-      }
-      if (opts.callout) {
-        showCallout(opts.callout, 'gold', 10.0);
-      } else {
-        calloutUntil = 0;
+      if (preset === 'chase') {
+        cameraView = 'third-person';
+        // Open sunlit corridor looking straight over the iridescent fly toward Rex on the oak dining table!
+        sim.fly.position = [0.35, 1.34, 2.25];
+        sim.fly.yaw = -0.78;
+        sim.fly.pitch = -0.18;
+        sim.fly.velocity = [1.8, 0.0, -1.6];
+        sim.fly.visualBank = 0.24;
+        sim.lizard.position = [1.22, 0.78, 1.15];
+        sim.lizard.yaw = Math.atan2(sim.fly.position[0] - 1.22, sim.fly.position[2] - 1.15);
+        sim.lizard.aiState = 'CHASE';
+        sim.lizard.aimLockProgress = 0;
+        sim.lizard.tongueExtension = 0;
+        sim.stats.snacksEaten = 2;
+        sim.stats.score = 350;
+        sim.snacks[0].collected = true;
+        sim.snacks[2].collected = true;
+        flyRig.resetTrail(sim.fly.position);
+      } else if (preset === 'tongue_strike' || preset === 'cover') {
+        cameraView = 'third-person';
+        sim.fly.position = [0.82, 1.32, 1.92];
+        sim.fly.yaw = -0.58;
+        sim.fly.pitch = -0.22;
+        sim.fly.dashTimer = 0.16;
+        sim.fly.visualBank = -0.36;
+        sim.lizard.position = [1.42, 0.78, 1.08];
+        const lizYaw = Math.atan2(sim.fly.position[0] - 1.42, sim.fly.position[2] - 1.08);
+        sim.lizard.yaw = lizYaw;
+        sim.lizard.aiState = 'TONGUE_EXTEND';
+        sim.lizard.aimLockProgress = 1.0;
+        const mx = 1.42 + Math.sin(lizYaw) * 0.34;
+        const my = 0.78 + 0.15;
+        const mz = 1.08 + Math.cos(lizYaw) * 0.34;
+        sim.lizard.mouthPos = [mx, my, mz];
+        sim.lizard.tongueTarget = [0.94, 1.27, 1.78];
+        sim.lizard.tongueTip = [0.96, 1.26, 1.75];
+        sim.lizard.tongueExtension = 0.92;
+        sim.stats.snacksEaten = 3;
+        sim.stats.score = 900;
+        sim.stats.combo = 3;
+        flyRig.resetTrail(sim.fly.position);
+        if (preset === 'cover') {
+          hud.classList.add('hidden');
+          reticle.classList.add('hidden');
+          waypointPip.classList.add('hidden');
+          qaCameraOverride = {
+            pos: [0.22, 1.48, 2.38],
+            target: [1.26, 1.04, 1.24],
+            fov: 54,
+          };
+        } else {
+          showCallout('DASH DODGE! +450', true, 10.0);
+        }
+      } else if (preset === 'window_escape') {
+        cameraView = 'third-person';
+        sim.stats.snacksEaten = 6;
+        sim.stats.windowUnlocked = true;
+        sim.stats.score = 1850;
+        for (const s of sim.snacks) s.collected = true;
+        sim.fly.position = [-0.45, 1.85, 1.55];
+        sim.fly.yaw = -2.88;
+        sim.fly.pitch = 0.12;
+        sim.fly.dashTimer = 0.15;
+        sim.lizard.position = [0.0, 0.49, 3.08];
+        sim.lizard.yaw = Math.atan2(sim.fly.position[0] - 0.0, sim.fly.position[2] - 3.08);
+        sim.lizard.aiState = 'AIM_LOCK';
+        sim.lizard.aimLockProgress = 0.85;
+        sim.lizard.mouthPos = [0.0 + Math.sin(sim.lizard.yaw) * 0.34, 0.64, 3.08 + Math.cos(sim.lizard.yaw) * 0.34];
+        sim.lizard.tongueTarget = [-0.40, 1.80, 1.65];
+        flyRig.resetTrail(sim.fly.position);
+        showCallout('ESCAPE WINDOW OPEN — FLY TO THE SUNLIGHT!', true, 10.0);
+      } else if (preset === 'first_person') {
+        cameraView = 'first-person';
+        sim.fly.position = [0.32, 1.34, 2.15];
+        sim.fly.yaw = -0.82;
+        sim.fly.pitch = -0.24;
+        sim.lizard.position = [1.22, 0.78, 1.15];
+        sim.lizard.yaw = Math.atan2(sim.fly.position[0] - 1.22, sim.fly.position[2] - 1.15);
+        sim.lizard.aiState = 'AIM_LOCK';
+        sim.lizard.aimLockProgress = 0.82;
+        sim.lizard.mouthPos = [1.22 + Math.sin(sim.lizard.yaw) * 0.34, 0.93, 1.15 + Math.cos(sim.lizard.yaw) * 0.34];
+        sim.lizard.tongueTarget = [...sim.fly.position];
+        flyRig.resetTrail(sim.fly.position);
+        syncLabels();
+      } else if (preset === 'caught') {
+        sim.stats.snacksEaten = 4;
+        sim.stats.closeCalls = 2;
+        sim.stats.score = 1250;
+        sim.stats.elapsedSec = 31.4;
+        sim.stats.outcome = 'caught';
+        screenState = 'caught';
+        caughtModalDelay = 0;
+        showModal('caught');
       }
     },
   };
+
+  // Ready!
+  loadBar.classList.add('hidden');
+  playBtn.disabled = false;
+  playBtn.textContent = 'BUZZ IN & ESCAPE';
+  syncLabels();
 
   // ==================== MAIN 60FPS ANIMATION LOOP ====================
   let lastNow = performance.now();
-
-  const updateOsd = (speedMs: number) => {
-    const kmh = Math.round(speedMs * 3.6);
-    osdSpeed.innerHTML = `${String(kmh).padStart(2, '0')} <span class="osd-unit">KM/H</span>`;
-    osdAlt.textContent = `ALT ${Math.max(0, whoopState.position[1]).toFixed(1)}M · THR ${Math.round(whoopState.throttleOut * 100)}%`;
-    osdThrFill.style.height = `${Math.round(whoopState.throttleOut * 100)}%`;
-
-    osdBatt.textContent = `1S ${whoopState.batteryV.toFixed(2)}V`;
-    osdBatt.classList.toggle('sag', whoopState.batteryV < 3.82 && whoopState.batteryV >= 3.66);
-    osdBatt.classList.toggle('low', whoopState.batteryV < 3.66);
-
-    osdFlightBadge.textContent = flightMode === 'angle' ? 'ANGLE' : 'ACRO';
-    osdFlightBadge.classList.toggle('acro', flightMode === 'acro');
-    osdFeedBadge.textContent = feedMode === 'hd' ? 'HD' : 'DVR';
-    osdFeedBadge.classList.toggle('dvr', feedMode === 'dvr');
-    osdRec.classList.toggle('hidden', feedMode !== 'dvr');
-    osdArmedLine.textContent = `ARMED · CAM ${cameraTiltDeg}° · [P] MENU`;
-
-    if (lapCelebrationUntil > 0 && elapsedTime >= lapCelebrationUntil) {
-      lapCelebrationUntil = 0;
-      lapCelebration.classList.add('hidden');
-    }
-
-    if (gameMode === 'gate-attack') {
-      osdModeLabel.textContent = activeTrack.name;
-      const gIdx = gateSession.nextGateIndex;
-      osdProgress.textContent = `GATE ${String(gIdx + 1).padStart(2, '0')}/${activeTrack.gates.length}`;
-      osdTimer.textContent = formatLapMs(gateSession.lapTimeSec * 1000);
-      const refName = gateSession.referenceGhost.label;
-      osdSubRow.textContent = `LAP ${gateSession.lapNumber} · ${refName} ${formatLapMs(gateSession.referenceGhost.lapMs)}`;
-      osdBest.textContent =
-        gateSession.bestLapMs !== null
-          ? `PB ${formatLapMs(gateSession.bestLapMs)}`
-          : `PAR ${formatLapMs(activeTrack.parSec * 1000)}`;
-      osdTargetLabel.textContent = `NEXT: ${activeTrack.gates[gIdx]?.label.toUpperCase() ?? 'FINISH'}`;
-      osdComboWrap.classList.add('hidden');
-
-      const showDelta = gateSession.lastSplitDeltaMs !== null && elapsedTime - gateSession.lastSplitTimestamp < 3.2;
-      osdDelta.classList.toggle('hidden', !showDelta);
-      if (showDelta && gateSession.lastSplitDeltaMs !== null) {
-        const sec = gateSession.lastSplitDeltaMs / 1000;
-        osdDelta.textContent = `${sec <= 0 ? '' : '+'}${sec.toFixed(2)}s`;
-        osdDelta.classList.toggle('ahead', sec <= 0);
-        osdDelta.classList.toggle('behind', sec > 0);
-      }
-    } else if (gameMode === 'freestyle') {
-      osdModeLabel.textContent = 'FREESTYLE 60S';
-      osdProgress.textContent = `${freestyleSession.totalScore.toLocaleString()} PTS`;
-      osdTimer.textContent = formatCountdown(freestyleSession.timeRemainingSec);
-      osdDelta.classList.add('hidden');
-      osdSubRow.textContent =
-        freestyleSession.pendingComboScore > 0
-          ? `CHAIN +${freestyleSession.pendingComboScore} ×${freestyleSession.multiplier}`
-          : 'FLIP · THREAD GAPS · SKIM OBSTACLES';
-      osdBest.textContent = `BEST ${freestyleSession.bestScore.toLocaleString()} PTS`;
-      osdTargetLabel.textContent = `PROXIMITY ${(whoopState.nearestObstacleDist * 100).toFixed(0)} CM`;
-
-      const hasCombo = freestyleSession.comboTimerSec > 0;
-      osdComboWrap.classList.toggle('hidden', !hasCombo);
-      if (hasCombo) {
-        osdMultBadge.textContent = `×${freestyleSession.multiplier}`;
-        osdComboFill.style.width = `${Math.min(100, (freestyleSession.comboTimerSec / 4.2) * 100)}%`;
-      }
-    } else {
-      osdModeLabel.textContent = 'FREE FLIGHT';
-      osdProgress.textContent = 'SUNLIT LOFT';
-      osdTimer.textContent = formatCountdown(elapsedTime);
-      osdDelta.classList.add('hidden');
-      osdSubRow.textContent = 'EXPLORE · PRACTICE POWER LOOPS & GAPS';
-      osdBest.textContent = `DIST ${(whoopState.nearestObstacleDist * 100).toFixed(0)} CM`;
-      osdTargetLabel.textContent = flightMode === 'acro' ? 'UNLOCKED ACRO RATES' : 'HORIZON ASSIST';
-      osdComboWrap.classList.add('hidden');
-    }
-
-    const ypr = extractYawPitchRoll(whoopState.quat);
-    const rollDeg = qaOverride ? ((qaOverride.rollRad ?? 0) * 180) / Math.PI : (ypr.roll * 180) / Math.PI;
-    const pitchPx = THREE.MathUtils.clamp(((ypr.pitch * 180) / Math.PI) * 1.4, -46, 46);
-    horizonGroup.setAttribute('transform', `rotate(${(-rollDeg).toFixed(1)}) translate(0 ${pitchPx.toFixed(1)})`);
-
-    const dangerOn =
-      (gameMode === 'freestyle' && freestyleSession.dangerCloseActive) ||
-      (gameMode !== 'freestyle' && !qaOverride && whoopState.nearestObstacleDist < 0.2 && speedMs > 3.2 && whoopState.position[1] > 0.14);
-    osdDanger.classList.toggle('hidden', !dangerOn);
-    if (dangerOn) {
-      osdDanger.textContent =
-        gameMode === 'freestyle' ? `DANGER CLOSE ×${freestyleSession.multiplier}` : 'DANGER CLOSE';
-    }
-
-    const calloutActive = elapsedTime < calloutUntil && calloutText.length > 0;
-    osdCallout.classList.toggle('hidden', !calloutActive);
-    if (calloutActive) {
-      osdCallout.textContent = calloutText;
-      osdCallout.className = `osd-callout ${calloutClass}`.trim();
-    }
-
-    osdTurtleWarn.classList.toggle('hidden', !whoopState.inverted || Boolean(qaOverride));
-  };
+  const safeCamVec = new THREE.Vector3();
+  const lookTargetVec = new THREE.Vector3();
+  let smoothFov = 65;
 
   function tick(now: number): void {
     requestAnimationFrame(tick);
     const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
     lastNow = now;
-    elapsedTime += dt;
-
-    let currentSpeed = 0;
-    let wallInterference = 0;
-    let downwash = 0;
+    elapsedClock += dt;
 
     if (screenState === 'title') {
-      // Sweeping sunlit architectural beauty fly-through showcasing Cycles loft + golden windows!
-      const t = elapsedTime * 0.12;
-      const cx = -3.85 + Math.sin(t) * 1.45;
-      const cz = 2.45 - Math.sin(t * 0.7) * 0.85;
-      const cy = 1.72 + Math.sin(t * 1.4) * 0.22;
-      camera.fov = 72;
+      // Unobstructed sunlit showcase: Rex perched heroically on the oak dining table staring straight up at your hovering fly!
+      const t = elapsedClock * 0.32;
+      const flyDemoPos: Vec3Tuple = [1.22 + Math.sin(t * 2.1) * 0.14, 1.38 + Math.sin(t * 3.2) * 0.06, 1.65 + Math.cos(t * 1.6) * 0.12];
+      sim.fly.position = flyDemoPos;
+      sim.fly.yaw = -0.5 + Math.sin(t) * 0.25;
+      sim.fly.pitch = -0.18;
+      sim.fly.visualBank = Math.sin(t * 2.1) * 0.18;
+      sim.fly.dashTimer = 0;
+
+      sim.lizard.position = [1.48, 0.78, 1.08];
+      sim.lizard.yaw = Math.atan2(flyDemoPos[0] - 1.48, flyDemoPos[2] - 1.08);
+      sim.lizard.aiState = 'CHASE';
+      sim.lizard.moveProgress = 1;
+      sim.lizard.aimLockProgress = 0;
+      sim.lizard.tongueExtension = 0;
+      sim.lizard.mouthPos = [1.48 + Math.sin(sim.lizard.yaw) * 0.34, 0.93, 1.08 + Math.cos(sim.lizard.yaw) * 0.34];
+
+      camera.fov = 54;
       camera.updateProjectionMatrix();
-      camera.position.set(cx, cy, cz);
-      camera.lookAt(0.65, 1.12, -0.25);
+      // Left side frames the BUZZ OUT title card cleanly; right side frames Rex + hovering fly + croissant + sunlit windows!
+      camera.position.set(0.35 + Math.sin(t * 0.45) * 0.14, 1.50 + Math.cos(t * 0.55) * 0.05, 2.55);
+      camera.lookAt(1.05, 1.08, 1.15);
 
-      const parGhost = trackParGhosts[activeTrackId];
-      const ghostSample = sampleGhostAtTime(parGhost, elapsedTime + 2.2);
-      courseVisuals.update({
-        time: elapsedTime,
-        dt,
-        activeGateIndex: 0,
-        showGates: true,
-        isTitle: true,
-        dronePos: [cx, cy, cz],
-        droneQuat: [0, 0, 0, 1],
-        ghostPos: ghostSample.pos,
-        ghostQuat: ghostSample.quat,
-        showGhost: true,
-      });
-      droneShadowMesh.visible = false;
-    } else if (qaOverride) {
-      camera.fov = qaOverride.fov;
+      flyRig.update(sim.fly, elapsedClock, true);
+      lizardRig.update(sim.lizard, sim.fly.position, elapsedClock);
+      interactables.update(sim.snacks, false, elapsedClock, dt);
+    } else if (qaCameraOverride) {
+      camera.fov = qaCameraOverride.fov ?? 60;
       camera.updateProjectionMatrix();
-      camera.position.set(...qaOverride.pos);
-      camera.lookAt(...qaOverride.target);
-      if (qaOverride.rollRad) {
-        camera.rotateZ(qaOverride.rollRad);
-      }
-      currentSpeed = Math.hypot(...whoopState.velocity);
-      wallInterference = feedMode === 'dvr' ? 0.34 : 0;
-      const ghostSample = sampleGhostAtTime(gateSession.referenceGhost, qaOverride.ghostTimeSec ?? 3.6);
-      courseVisuals.update({
-        time: elapsedTime,
-        dt,
-        activeGateIndex: gateSession.nextGateIndex,
-        showGates: gameMode === 'gate-attack' || gameMode === 'freestyle',
-        isTitle: false,
-        dronePos: qaOverride.pos,
-        droneQuat: [camera.quaternion.x, camera.quaternion.y, camera.quaternion.z, camera.quaternion.w],
-        ghostPos: ghostSample.pos,
-        ghostQuat: ghostSample.quat,
-        showGhost: gameMode === 'gate-attack',
-      });
-      cockpit.update(elapsedTime, dt, [0.68, 0.71, 0.62, 0.65], 0.66);
-      updateOsd(currentSpeed);
-    } else if (screenState === 'playing') {
-      const ctrl = input.sample(flightMode, dt);
-      simAccum += dt;
-      let steps = 0;
+      camera.position.set(...qaCameraOverride.pos);
+      camera.lookAt(...qaCameraOverride.target);
+      flyRig.update(sim.fly, elapsedClock, true);
+      lizardRig.update(sim.lizard, sim.fly.position, elapsedClock);
+      interactables.update(sim.snacks, sim.stats.windowUnlocked, elapsedClock, dt);
+    } else if (screenState === 'playing' || screenState === 'caught') {
+      const sample = screenState === 'playing'
+        ? input.sample(dt)
+        : { yawDelta: 0, pitchDelta: 0, forward: 0, strafe: 0, vertical: 0, dashPressed: false };
+      const events = sim.step(dt, sample);
+      handleSimEvents(events);
 
-      while (simAccum >= WHOOP_FIXED_DT && steps < 6) {
-        simAccum -= WHOOP_FIXED_DT;
-        steps++;
-        const prevPos: Vec3Tuple = [...whoopState.position];
-        whoopState = stepWhoopPhysics(whoopState, ctrl, flightMode, shell, manifest.colliders, WHOOP_FIXED_DT);
-
-        if (whoopState.lastImpact && whoopState.lastImpact.speed > 0.48) {
-          const spd = whoopState.lastImpact.speed;
-          const intensity = Math.min(1, spd / 4.2);
-          cameraShake = Math.min(1, cameraShake + intensity * 0.85);
-          impactFlash = Math.min(1, impactFlash + intensity * 0.75);
-          cockpit.triggerBump(intensity);
-          atmosphere.spawnBumpParticles(whoopState.lastImpact.point, whoopState.lastImpact.normal, intensity);
-          audio.playBump(spd, whoopState.lastImpact.kind);
-        }
-
-        if (gameMode === 'gate-attack') {
-          const pass = gateSession.update(prevPos, whoopState, WHOOP_FIXED_DT, elapsedTime);
-          if (pass) {
-            courseVisuals.triggerGatePassFlash(pass.passedGateIndex);
-            audio.playGatePass(pass.lapCompleted, (pass.splitDeltaMs ?? 0) <= 0);
-            if (pass.lapCompleted && pass.lapMs !== null) {
-              submitOwaScore(pass.lapMs, 'ms', activeTrack.board);
-              if (pass.isNewPB && pass.completedGhost) {
-                savePersonalBestGhost(pass.completedGhost, activeTrack.storageKey);
-                updateTitlePbBanner();
-              }
-              courseVisuals.resetGhostTrail();
-              showLapBanner({
-                medal: pass.medal,
-                isNewPB: pass.isNewPB,
-                lapMs: pass.lapMs,
-                lapDeltaMs: pass.lapDeltaMs,
-                bestSplitDeltaMs: pass.bestSplitDeltaMs,
-                bestSplitGateLabel: pass.bestSplitGateLabel,
-              });
-            } else {
-              const d = pass.splitDeltaMs;
-              const dStr = d !== null ? ` (${d <= 0 ? '' : '+'}${(d / 1000).toFixed(2)}s)` : '';
-              showCallout(`${pass.gateLabel.toUpperCase()}${dStr}`, (d ?? 0) <= 0 ? 'green' : '', 1.25);
-            }
-          }
-        } else if (gameMode === 'freestyle') {
-          const fRes = freestyleSession.update(prevPos, whoopState, WHOOP_FIXED_DT, elapsedTime);
-          if (freestyleSession.multiplier > freestylePeakMult) {
-            freestylePeakMult = freestyleSession.multiplier;
-          }
-          for (const tr of fRes.newTricks) {
-            audio.playTrickChime(tr.multiplier);
-            showCallout(`${tr.label} +${tr.points}`, tr.multiplier >= 3 ? 'gold' : '', 1.8);
-          }
-          if (fRes.bankedJustNow && freestyleSession.bankedScore > 0) {
-            submitOwaScore(freestyleSession.bankedScore, 'pts', 'freestyle');
-          }
-          if (fRes.runJustFinished) {
-            const finalScore = freestyleSession.totalScore;
-            submitOwaScore(finalScore, 'pts', 'freestyle');
-            const fMedal = getFreestyleMedal(finalScore);
-            setPaused(true, 'FREESTYLE RUN COMPLETE', {
-              medal: fMedal,
-              main: `${finalScore.toLocaleString()} PTS`,
-              sub: `PEAK CHAIN ×${freestylePeakMult} · BEST ${freestyleSession.bestScore.toLocaleString()} PTS`,
-            });
-          }
+      if (screenState === 'caught' && caughtModalDelay > 0) {
+        caughtModalDelay -= dt;
+        if (caughtModalDelay <= 0) {
+          audio.setActive(false);
+          showModal('caught');
         }
       }
 
-      cameraShake = Math.max(0, cameraShake - dt * 5.2);
-      impactFlash = Math.max(0, impactFlash - dt * 4.0);
+      const speed = Math.hypot(sim.fly.velocity[0], sim.fly.velocity[1], sim.fly.velocity[2]);
+      audio.updateWingBuzz(speed, sim.fly.dashTimer > 0, sim.fly.caught);
 
-      camera.fov = 84;
-      camera.updateProjectionMatrix();
-      camera.position.set(...whoopState.position);
-      droneQuatObj.set(...whoopState.quat);
-      camTiltQuat.setFromAxisAngle(new THREE.Vector3(1, 0, 0), (cameraTiltDeg * Math.PI) / 180);
-      camera.quaternion.copy(droneQuatObj).multiply(camTiltQuat);
+      // Update Camera: ZERO HORIZON ROLL, ZERO FISHEYE, 1:1 RESPONSIVE MOUSE!
+      if (screenState === 'caught') {
+        // Dramatic pull-in watching Rex reel your fly straight into his jaws!
+        const liz = sim.lizard;
+        const m = liz.mouthPos;
+        const sideYaw = liz.yaw + 0.55;
+        camera.position.set(m[0] + Math.sin(sideYaw) * 0.95, m[1] + 0.36, m[2] + Math.cos(sideYaw) * 0.95);
+        camera.lookAt(m[0], m[1] + 0.04, m[2]);
+        smoothFov += (56 - smoothFov) * Math.min(1, dt * 6);
+        camera.fov = smoothFov;
+        camera.updateProjectionMatrix();
+        flyRig.update(sim.fly, elapsedClock, true);
+      } else if (cameraView === 'third-person') {
+        const aim = getFlyAimDirection(sim.fly.yaw, sim.fly.pitch);
+        const idealCam: Vec3Tuple = [
+          sim.fly.position[0] - aim[0] * 0.58,
+          sim.fly.position[1] - aim[1] * 0.42 + 0.16,
+          sim.fly.position[2] - aim[2] * 0.58,
+        ];
+        computeSafeChaseCameraPos(sim.fly.position, idealCam, shell, manifest, safeCamVec);
+        camera.position.copy(safeCamVec);
 
-      if (cameraShake > 0.005) {
-        const amp = cameraShake * 0.055;
-        shakeEuler.set(
-          Math.sin(elapsedTime * 68) * amp,
-          Math.cos(elapsedTime * 79) * amp,
-          Math.sin(elapsedTime * 91) * amp * 1.4,
+        // Look smoothly straight along fly's exact mouse aim direction with ZERO roll!
+        lookTargetVec.set(
+          sim.fly.position[0] + aim[0] * 2.2,
+          sim.fly.position[1] + aim[1] * 2.2 + 0.04,
+          sim.fly.position[2] + aim[2] * 2.2,
         );
-        shakeQuat.setFromEuler(shakeEuler);
-        camera.quaternion.multiply(shakeQuat);
+        camera.up.set(0, 1, 0);
+        camera.lookAt(lookTargetVec);
+
+        const targetFov = sim.fly.dashTimer > 0 ? 71 : 65;
+        smoothFov += (targetFov - smoothFov) * Math.min(1, dt * 10);
+        if (Math.abs(camera.fov - smoothFov) > 0.05) {
+          camera.fov = smoothFov;
+          camera.updateProjectionMatrix();
+        }
+        flyRig.update(sim.fly, elapsedClock, true);
+      } else {
+        // Clean First-Person Fly Mode: strictly level horizon (roll = 0 ALWAYS!)
+        camera.position.set(sim.fly.position[0], sim.fly.position[1], sim.fly.position[2]);
+        camera.rotation.set(sim.fly.pitch, sim.fly.yaw, 0, 'YXZ');
+        const targetFov = sim.fly.dashTimer > 0 ? 74 : 68;
+        smoothFov += (targetFov - smoothFov) * Math.min(1, dt * 10);
+        if (Math.abs(camera.fov - smoothFov) > 0.05) {
+          camera.fov = smoothFov;
+          camera.updateProjectionMatrix();
+        }
+        flyRig.update(sim.fly, elapsedClock, false);
       }
 
-      droneShadowMesh.visible = true;
-      droneShadowMesh.position.set(...whoopState.position);
-      droneShadowMesh.quaternion.copy(droneQuatObj);
-
-      currentSpeed = Math.hypot(...whoopState.velocity);
-      downwash = Math.min(1.6, whoopState.throttleOut * 0.85 + currentSpeed * 0.12);
-
-      const farFromStart = Math.hypot(
-        whoopState.position[0] - manifest.startPad.position[0],
-        whoopState.position[2] - manifest.startPad.position[2],
-      );
-      const behindMezz = whoopState.position[0] > 3.2 && whoopState.position[1] < 1.85 ? 0.55 : 0.0;
-      const tightWall = whoopState.nearestObstacleDist < 0.25 ? (0.25 - whoopState.nearestObstacleDist) * 2.2 : 0;
-      wallInterference = Math.min(1, behindMezz + tightWall + Math.max(0, (farFromStart - 5.5) * 0.08));
-
-      const showGates = gameMode === 'gate-attack';
-      const ghostSample = showGates
-        ? sampleGhostAtTime(gateSession.referenceGhost, gateSession.lapTimeSec)
-        : undefined;
-      courseVisuals.update({
-        time: elapsedTime,
-        dt,
-        activeGateIndex: gateSession.nextGateIndex,
-        showGates,
-        isTitle: false,
-        dronePos: whoopState.position,
-        droneQuat: whoopState.quat,
-        ghostPos: ghostSample?.pos,
-        ghostQuat: ghostSample?.quat,
-        showGhost: showGates,
-      });
-
-      cockpit.update(elapsedTime, dt, whoopState.motors, whoopState.throttleOut);
-      audio.update(whoopState.motors, currentSpeed, whoopState.propwash);
-      updateOsd(currentSpeed);
+      lizardRig.update(sim.lizard, sim.fly.position, elapsedClock);
+      interactables.update(sim.snacks, sim.stats.windowUnlocked, elapsedClock, dt);
+      updateHud();
+    } else {
+      // Paused or Escaped: keep rendering static sunlit loft
+      flyRig.update(sim.fly, elapsedClock, cameraView === 'third-person');
+      lizardRig.update(sim.lizard, sim.fly.position, elapsedClock);
+      interactables.update(sim.snacks, sim.stats.windowUnlocked, elapsedClock, dt);
     }
 
-    atmosphere.update(elapsedTime, dt, screenState === 'playing' ? whoopState.position : undefined, downwash);
-    const targetExp = screenState === 'title' ? 1.22 : feedMode === 'dvr' ? 1.26 : 1.19;
+    atmosphere.update(elapsedClock, dt, screenState === 'playing' ? sim.fly.position : undefined, 0.25);
+    const danger =
+      screenState === 'playing' && (sim.lizard.aiState === 'AIM_LOCK' || sim.lizard.aiState === 'TONGUE_EXTEND')
+        ? Math.max(0.45, sim.lizard.aimLockProgress)
+        : 0.0;
+    const dashAmount = screenState === 'playing' && sim.fly.dashTimer > 0 ? 1.0 : 0.0;
+
     post.render({
-      time: elapsedTime,
+      time: elapsedClock,
       dt,
-      speed: currentSpeed,
-      feedMode: screenState === 'title' ? 'hd' : feedMode,
-      wallInterference,
-      impactFlash,
-      targetExposure: targetExp,
-      isTitle: screenState === 'title',
+      dashAmount,
+      danger,
+      targetExposure: screenState === 'title' ? 1.18 : 1.15,
     });
   }
 
@@ -1027,7 +1020,7 @@ async function boot(): Promise<void> {
 }
 
 boot().catch((err) => {
-  console.error('[LOFT WHOOP] Boot failed:', err);
-  const btn = document.getElementById('arm-btn');
+  console.error('[BUZZ OUT] Boot failed:', err);
+  const btn = document.getElementById('play-btn');
   if (btn) btn.textContent = 'BOOT ERROR — CHECK CONSOLE';
 });

@@ -1,0 +1,585 @@
+import type {
+  ColliderOBB,
+  FlyInputSample,
+  FlyState,
+  GameMode,
+  GameSessionStats,
+  LizardPerch,
+  LizardState,
+  MedalTier,
+  SimEvent,
+  SnackItem,
+  Vec3Tuple,
+} from '../types.ts';
+import { pointToOBB, type RoomShell } from './collision.ts';
+import { createInitialFlyState, FLY_DASH_DURATION, stepFlyPhysics } from './fly-physics.ts';
+
+export const ESCAPE_WINDOW_POS: Vec3Tuple = [0.0, 2.15, 3.22];
+export const ESCAPE_WINDOW_RADIUS = 0.56;
+export const SNACKS_REQUIRED_FOR_ESCAPE = 6;
+
+/** Curated elevation-accurate furniture & floor perches across the Cycles-baked sunlit loft. */
+export const LOFT_PERCHES: readonly LizardPerch[] = [
+  { id: 'dining_west', label: 'Dining Table', position: [0.85, 0.78, 1.15], surfaceY: 0.78, neighbors: ['dining_east', 'floor_center', 'shelf_top', 'window_sill_center'] },
+  { id: 'dining_east', label: 'Dining Table', position: [2.25, 0.78, 1.15], surfaceY: 0.78, neighbors: ['dining_west', 'floor_north', 'mezz_south', 'window_sill_center'] },
+  { id: 'coffee_table', label: 'Coffee Table', position: [-2.55, 0.595, -0.55], surfaceY: 0.595, neighbors: ['sofa_top', 'floor_salon', 'shelf_top', 'console_west'] },
+  { id: 'sofa_top', label: 'Leather Sofa', position: [-2.55, 0.81, -2.45], surfaceY: 0.81, neighbors: ['coffee_table', 'shelf_top', 'study_desk'] },
+  { id: 'shelf_top', label: 'Oak Shelf', position: [-0.30, 1.88, -0.55], surfaceY: 1.88, neighbors: ['dining_west', 'coffee_table', 'sofa_top', 'floor_north', 'floor_center'] },
+  { id: 'study_desk', label: 'Study Desk', position: [1.45, 0.865, -2.85], surfaceY: 0.865, neighbors: ['floor_north', 'sofa_top', 'mezz_north'] },
+  { id: 'mezz_north', label: 'Mezzanine', position: [3.85, 1.92, -0.75], surfaceY: 1.92, neighbors: ['mezz_south', 'study_desk', 'floor_north'] },
+  { id: 'mezz_south', label: 'Mezzanine Balcony', position: [3.85, 1.92, 1.45], surfaceY: 1.92, neighbors: ['mezz_north', 'dining_east', 'window_sill_center'] },
+  { id: 'floor_center', label: 'Loft Floor', position: [-0.30, 0.0, 1.55], surfaceY: 0.0, neighbors: ['dining_west', 'floor_salon', 'window_sill_center', 'shelf_top'] },
+  { id: 'floor_salon', label: 'Salon Rug', position: [-2.55, 0.0, 1.45], surfaceY: 0.0, neighbors: ['coffee_table', 'floor_center', 'window_sill_west', 'console_west'] },
+  { id: 'floor_north', label: 'Study Floor', position: [1.25, 0.0, -1.05], surfaceY: 0.0, neighbors: ['dining_east', 'study_desk', 'shelf_top', 'mezz_north'] },
+  { id: 'window_sill_center', label: 'Escape Window Sill', position: [0.0, 0.49, 3.08], surfaceY: 0.49, neighbors: ['dining_west', 'dining_east', 'floor_center', 'window_sill_west', 'mezz_south'] },
+  { id: 'window_sill_west', label: 'West Window Sill', position: [-3.10, 0.49, 3.08], surfaceY: 0.49, neighbors: ['floor_salon', 'window_sill_center', 'console_west'] },
+  { id: 'console_west', label: 'West Console', position: [-4.55, 0.89, 1.30], surfaceY: 0.89, neighbors: ['coffee_table', 'floor_salon', 'window_sill_west'] },
+];
+
+const PERCH_BY_ID = new Map<string, LizardPerch>(LOFT_PERCHES.map((p) => [p.id, p]));
+
+const SNACK_PRESETS: readonly Omit<SnackItem, 'collected' | 'respawnTimer'>[] = [
+  { id: 'snack_croissant', label: 'Croissant Crumb', kind: 'croissant', position: [1.10, 0.99, 1.15] },
+  { id: 'snack_apple', label: 'Sweet Apple Drop', kind: 'apple', position: [2.22, 0.99, 1.18] },
+  { id: 'snack_sugar', label: 'Coffee Sugar Cube', kind: 'sugar', position: [-2.30, 0.83, -0.32] },
+  { id: 'snack_nectar', label: 'Desk Lamp Nectar', kind: 'nectar', position: [1.55, 1.16, -2.52] },
+  { id: 'snack_honey', label: 'Chandelier Honey', kind: 'honey', position: [-2.35, 2.24, 0.15] },
+  { id: 'snack_dewdrop', label: 'Mezzanine Dewdrop', kind: 'dewdrop', position: [3.85, 2.28, 0.35] },
+  { id: 'snack_arch', label: 'Oak Arch Honey', kind: 'honey', position: [-0.30, 1.30, -0.55] },
+  { id: 'snack_sofa', label: 'Sofa Sugar Crumb', kind: 'croissant', position: [-2.55, 1.12, -2.12] },
+];
+
+function dist3(a: Vec3Tuple, b: Vec3Tuple): number {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function lerpAngle(cur: number, target: number, alpha: number): number {
+  let diff = target - cur;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return cur + diff * clamp(alpha, 0, 1);
+}
+
+/** Distance from point P to line segment AB (used for accurate sticky tongue hit & close-call tests!). */
+export function pointToSegmentDist(p: Vec3Tuple, a: Vec3Tuple, b: Vec3Tuple): number {
+  const abx = b[0] - a[0];
+  const aby = b[1] - a[1];
+  const abz = b[2] - a[2];
+  const lenSq = abx * abx + aby * aby + abz * abz;
+  if (lenSq < 1e-8) return dist3(p, a);
+  const t = clamp(((p[0] - a[0]) * abx + (p[1] - a[1]) * aby + (p[2] - a[2]) * abz) / lenSq, 0, 1);
+  const cx = a[0] + abx * t;
+  const cy = a[1] + aby * t;
+  const cz = a[2] + abz * t;
+  return Math.hypot(p[0] - cx, p[1] - cy, p[2] - cz);
+}
+
+/** Checks if the segment from lizard mouth to fly is unobstructed by major solid furniture OBBs. */
+export function hasClearTongueLOS(
+  from: Vec3Tuple,
+  to: Vec3Tuple,
+  colliders: readonly ColliderOBB[],
+): boolean {
+  const steps = 8;
+  for (let s = 1; s < steps; s++) {
+    const t = s / steps;
+    const x = from[0] + (to[0] - from[0]) * t;
+    const y = from[1] + (to[1] - from[1]) * t;
+    const z = from[2] + (to[2] - from[2]) * t;
+    for (let i = 0; i < colliders.length; i++) {
+      const c = colliders[i];
+      // Ignore tiny props & ceiling beams so tongue can shoot cleanly across tabletops
+      if (c.id.startsWith('Arch_CeilingBeam') || c.id.startsWith('Col_Plant')) continue;
+      const hit = pointToOBB(x, y, z, c);
+      if (hit.dist < 0.03) return false;
+    }
+  }
+  return true;
+}
+
+export function computeMouthPos(pos: Vec3Tuple, yaw: number): Vec3Tuple {
+  // Lizard model (0.72x scale) faces +Z locally; snout mouth sits ~0.34m forward and +0.15m above perch surface
+  return [pos[0] + Math.sin(yaw) * 0.34, pos[1] + 0.15, pos[2] + Math.cos(yaw) * 0.34];
+}
+
+export function computeEscapeMedal(elapsedSec: number, closeCalls: number): MedalTier {
+  const effectiveSec = elapsedSec - closeCalls * 1.5;
+  if (effectiveSec <= 26) return 'ACE';
+  if (effectiveSec <= 38) return 'GOLD';
+  if (effectiveSec <= 54) return 'SILVER';
+  return 'BRONZE';
+}
+
+export function computeEndlessMedal(score: number): MedalTier {
+  if (score >= 4500) return 'ACE';
+  if (score >= 2800) return 'GOLD';
+  if (score >= 1500) return 'SILVER';
+  if (score >= 600) return 'BRONZE';
+  return 'NONE';
+}
+
+export class FlyVsLizardSim {
+  readonly shell: RoomShell;
+  readonly colliders: readonly ColliderOBB[];
+  fly: FlyState;
+  lizard: LizardState;
+  snacks: SnackItem[];
+  stats: GameSessionStats;
+  private stepSoundAccum = 0;
+
+  constructor(shell: RoomShell, colliders: readonly ColliderOBB[], mode: GameMode = 'escape') {
+    this.shell = shell;
+    this.colliders = colliders;
+    this.fly = createInitialFlyState([-3.15, 1.35, 1.85], -0.82);
+    this.lizard = this.createInitialLizard();
+    this.snacks = this.createSnacks(mode);
+    this.stats = this.createInitialStats(mode);
+  }
+
+  private createInitialLizard(): LizardState {
+    const startPerch = PERCH_BY_ID.get('dining_west')!;
+    const yaw = Math.atan2(-3.15 - startPerch.position[0], 1.85 - startPerch.position[2]);
+    const mouth = computeMouthPos(startPerch.position, yaw);
+    return {
+      position: [...startPerch.position],
+      yaw,
+      climbPitch: 0,
+      aiState: 'CHASE',
+      stateTimer: 1.2,
+      currentPerchId: startPerch.id,
+      targetPerchId: startPerch.id,
+      moveProgress: 1,
+      moveStartPos: [...startPerch.position],
+      moveEndPos: [...startPerch.position],
+      moveSpeed: 1.65,
+      aggression: 0.15,
+      aimLockProgress: 0,
+      mouthPos: mouth,
+      tongueTarget: [...mouth],
+      tongueTip: [...mouth],
+      tongueExtension: 0,
+      closeCallAwarded: false,
+      flyStuckToTongue: false,
+      crawlPhase: 0,
+      distToFly: 4.5,
+      hasLineOfSight: true,
+    };
+  }
+
+  private createSnacks(mode: GameMode): SnackItem[] {
+    const list = mode === 'escape' ? SNACK_PRESETS.slice(0, SNACKS_REQUIRED_FOR_ESCAPE) : SNACK_PRESETS;
+    return list.map((s) => ({
+      ...s,
+      position: [...s.position],
+      collected: false,
+      respawnTimer: 0,
+    }));
+  }
+
+  private createInitialStats(mode: GameMode): GameSessionStats {
+    return {
+      mode,
+      snacksEaten: 0,
+      snacksRequired: SNACKS_REQUIRED_FOR_ESCAPE,
+      closeCalls: 0,
+      score: 0,
+      combo: 1,
+      comboTimer: 0,
+      elapsedSec: 0,
+      windowUnlocked: false,
+      outcome: 'playing',
+      medal: 'NONE',
+    };
+  }
+
+  reset(mode: GameMode = this.stats.mode): void {
+    // Spawn fly hovering cleanly in sunlit salon looking toward dining table & lizard!
+    this.fly = createInitialFlyState([-3.15, 1.35, 1.85], -1.25);
+    this.lizard = this.createInitialLizard();
+    this.snacks = this.createSnacks(mode);
+    this.stats = this.createInitialStats(mode);
+    this.stepSoundAccum = 0;
+  }
+
+  /** Chooses the neighbor perch (or current perch) that gets Rex closest to a target 3D point. */
+  private pickNextPerchToward(currentId: string, goal: Vec3Tuple): LizardPerch {
+    const cur = PERCH_BY_ID.get(currentId) ?? LOFT_PERCHES[0];
+    let best = cur;
+    let bestScore = dist3(cur.position, goal);
+
+    for (const nid of cur.neighbors) {
+      const n = PERCH_BY_ID.get(nid);
+      if (!n) continue;
+      // Slight preference for elevated furniture perches if the fly is flying high
+      const heightDiff = Math.abs(n.position[1] + 0.35 - goal[1]);
+      const score = dist3(n.position, goal) + heightDiff * 0.35;
+      if (score < bestScore - 0.12) {
+        bestScore = score;
+        best = n;
+      }
+    }
+    return best;
+  }
+
+  step(dt: number, input: FlyInputSample): SimEvent[] {
+    const events: SimEvent[] = [];
+    if (this.stats.outcome === 'escaped') {
+      return events;
+    }
+
+    // If caught, animate fly getting reeled straight into Rex's chomping jaws!
+    if (this.stats.outcome === 'caught') {
+      this.stepCaughtReel(dt);
+      return events;
+    }
+
+    this.stats.elapsedSec += dt;
+    if (this.stats.comboTimer > 0) {
+      this.stats.comboTimer = Math.max(0, this.stats.comboTimer - dt);
+      if (this.stats.comboTimer === 0) {
+        this.stats.combo = 1;
+      }
+    }
+
+    // 1. Step Agile Fly Flight Physics
+    const flyRes = stepFlyPhysics(this.fly, input, this.shell, this.colliders, dt);
+    this.fly = flyRes.state;
+    if (flyRes.dashedNow) {
+      events.push({ type: 'fly_dash', position: [...this.fly.position] });
+    }
+    if (this.fly.lastImpact && this.fly.lastImpact.speed > 0.65) {
+      events.push({
+        type: 'fly_bump',
+        position: [...this.fly.lastImpact.point],
+        speed: this.fly.lastImpact.speed,
+        surface: this.fly.lastImpact.kind,
+      });
+    }
+
+    // 2. Check Sugar Snack Pickups (+ Endless Respawn)
+    for (const snack of this.snacks) {
+      if (snack.collected) {
+        if (this.stats.mode === 'endless') {
+          snack.respawnTimer -= dt;
+          if (snack.respawnTimer <= 0) {
+            snack.collected = false;
+          }
+        }
+        continue;
+      }
+
+      if (dist3(this.fly.position, snack.position) <= 0.34) {
+        snack.collected = true;
+        snack.respawnTimer = 14.0;
+        this.stats.snacksEaten += 1;
+        this.stats.combo = Math.min(8, this.stats.combo + 1);
+        this.stats.comboTimer = 8.0;
+        const pts = 100 * this.stats.combo;
+        this.stats.score += pts;
+        // Eating sugar instantly restores dash energy!
+        this.fly.stamina = Math.min(1.0, this.fly.stamina + 0.55);
+
+        events.push({
+          type: 'snack_eat',
+          position: [...snack.position],
+          label: snack.label,
+          points: pts,
+        });
+
+        if (
+          this.stats.mode === 'escape' &&
+          !this.stats.windowUnlocked &&
+          this.stats.snacksEaten >= this.stats.snacksRequired
+        ) {
+          this.stats.windowUnlocked = true;
+          events.push({
+            type: 'window_unlocked',
+            position: [...ESCAPE_WINDOW_POS],
+            label: 'ESCAPE WINDOW OPEN!',
+          });
+        }
+      }
+    }
+
+    // 3. Check Escape Window Victory!
+    if (this.stats.mode === 'escape' && this.stats.windowUnlocked) {
+      if (dist3(this.fly.position, ESCAPE_WINDOW_POS) <= ESCAPE_WINDOW_RADIUS) {
+        this.stats.outcome = 'escaped';
+        const timeBonus = Math.max(200, Math.round((65 - this.stats.elapsedSec) * 35));
+        this.stats.score += 1000 + timeBonus;
+        this.stats.medal = computeEscapeMedal(this.stats.elapsedSec, this.stats.closeCalls);
+        events.push({
+          type: 'fly_escaped',
+          position: [...ESCAPE_WINDOW_POS],
+          points: 1000 + timeBonus,
+        });
+        return events;
+      }
+    }
+
+    // 4. Step Rex the Lizard Predator AI & Sticky Tongue Attack!
+    this.stepLizard(dt, events);
+
+    return events;
+  }
+
+  private stepCaughtReel(dt: number): void {
+    const liz = this.lizard;
+    liz.stateTimer += dt;
+    liz.tongueExtension = Math.max(0, liz.tongueExtension - dt * 3.8);
+    const mouth = computeMouthPos(liz.position, liz.yaw);
+    liz.mouthPos = mouth;
+    const t = liz.tongueExtension;
+    liz.tongueTip = [
+      mouth[0] + (liz.tongueTarget[0] - mouth[0]) * t,
+      mouth[1] + (liz.tongueTarget[1] - mouth[1]) * t,
+      mouth[2] + (liz.tongueTarget[2] - mouth[2]) * t,
+    ];
+    // Fly stays glued straight to the retracting sticky pink tongue!
+    this.fly.position = [...liz.tongueTip];
+    this.fly.velocity = [0, 0, 0];
+  }
+
+  private stepLizard(dt: number, events: SimEvent[]): void {
+    const liz = this.lizard;
+    const fly = this.fly;
+
+    // Aggression scales cleanly with snacks eaten, time, and window unlock frenzy
+    const snackProg = clamp(this.stats.snacksEaten / SNACKS_REQUIRED_FOR_ESCAPE, 0, 1.4);
+    liz.aggression = clamp(0.18 + snackProg * 0.55 + (this.stats.windowUnlocked ? 0.35 : 0), 0.18, 1.0);
+
+    const mouth = computeMouthPos(liz.position, liz.yaw);
+    liz.mouthPos = mouth;
+    liz.distToFly = dist3(mouth, fly.position);
+    liz.hasLineOfSight = liz.distToFly < 3.6 && hasClearTongueLOS(mouth, fly.position, this.colliders);
+
+    const strikeRange = 2.45 + liz.aggression * 0.50; // 2.54m .. 2.95m tongue reach!
+    const aimDuration = 0.72 - liz.aggression * 0.18; // 0.72s down to 0.54s crisp readable telegraph!
+
+    // Helper: smoothly turn Rex toward a world point
+    const facePoint = (pt: Vec3Tuple, rate: number) => {
+      const desiredYaw = Math.atan2(pt[0] - liz.position[0], pt[2] - liz.position[2]);
+      liz.yaw = lerpAngle(liz.yaw, desiredYaw, Math.min(1, dt * rate));
+    };
+
+    if (liz.aiState === 'PATROL' || liz.aiState === 'CHASE') {
+      liz.aimLockProgress = Math.max(0, liz.aimLockProgress - dt * 4);
+      liz.tongueExtension = 0;
+      liz.tongueTip = [...mouth];
+
+      // Decide strategic hunting goal: if window unlocked & fly is near south, guard the window sill!
+      const flyNearWindow = this.stats.windowUnlocked && fly.position[2] > 0.6;
+      const huntGoal: Vec3Tuple = flyNearWindow
+        ? [ESCAPE_WINDOW_POS[0], 0.5, ESCAPE_WINDOW_POS[2] - 0.15]
+        : fly.position;
+
+      // Move smoothly along perch graph if currently traveling
+      if (liz.moveProgress < 1) {
+        const segLen = Math.max(0.25, dist3(liz.moveStartPos, liz.moveEndPos));
+        const speed = 1.65 + liz.aggression * 1.35; // 1.9 .. 3.0 m/s frantic gecko scramble!
+        liz.moveSpeed = speed;
+        liz.moveProgress = Math.min(1, liz.moveProgress + (speed * dt) / segLen);
+        const s = liz.moveProgress;
+        // Smooth ease-in-out vertical arc when leaping/climbing onto furniture!
+        const ease = s < 0.5 ? 2 * s * s : 1 - Math.pow(-2 * s + 2, 2) / 2;
+        const dy = liz.moveEndPos[1] - liz.moveStartPos[1];
+        const hopArc = Math.abs(dy) > 0.2 ? Math.sin(s * Math.PI) * 0.22 : 0;
+
+        liz.position = [
+          liz.moveStartPos[0] + (liz.moveEndPos[0] - liz.moveStartPos[0]) * ease,
+          liz.moveStartPos[1] + dy * ease + hopArc,
+          liz.moveStartPos[2] + (liz.moveEndPos[2] - liz.moveStartPos[2]) * ease,
+        ];
+        liz.climbPitch = clamp(-Math.atan2(dy, segLen) * Math.sin(s * Math.PI) * 0.8, -0.55, 0.55);
+        facePoint(liz.moveEndPos, 9.5);
+        liz.crawlPhase += dt * (11.5 + liz.aggression * 5.0);
+
+        this.stepSoundAccum += dt;
+        if (this.stepSoundAccum >= 0.48) {
+          this.stepSoundAccum = 0;
+          events.push({ type: 'lizard_step', position: [...liz.position] });
+        }
+
+        if (liz.moveProgress >= 1) {
+          liz.currentPerchId = liz.targetPerchId;
+          liz.position = [...liz.moveEndPos];
+          liz.climbPitch = 0;
+          liz.stateTimer = 0.25;
+        }
+      } else {
+        // Seated on a perch: stare directly at the fly!
+        liz.climbPitch *= Math.exp(-dt * 10);
+        facePoint(fly.position, 8.0);
+        liz.stateTimer -= dt;
+
+        // If fly is inside tongue strike range with clear LOS -> LOCK ON & HISS!
+        if (liz.distToFly <= strikeRange && liz.hasLineOfSight) {
+          liz.aiState = 'AIM_LOCK';
+          liz.stateTimer = aimDuration;
+          liz.aimLockProgress = 0.01;
+          liz.closeCallAwarded = false;
+          events.push({ type: 'lizard_hiss', position: [...mouth] });
+          return;
+        }
+
+        // Otherwise scramble toward the next perch closer to the fly!
+        if (liz.stateTimer <= 0) {
+          const nextPerch = this.pickNextPerchToward(liz.currentPerchId, huntGoal);
+          if (nextPerch.id !== liz.currentPerchId) {
+            liz.targetPerchId = nextPerch.id;
+            liz.moveStartPos = [...liz.position];
+            liz.moveEndPos = [...nextPerch.position];
+            liz.moveProgress = 0;
+          } else {
+            // Already on best perch; keep tracking tightly
+            liz.stateTimer = 0.35;
+          }
+        }
+      }
+    } else if (liz.aiState === 'AIM_LOCK') {
+      // Tense predatory crouch: orange throat inflates, eyes lock on, brief track before committing!
+      facePoint(fly.position, 14.0);
+      liz.stateTimer -= dt;
+      liz.aimLockProgress = clamp(1 - liz.stateTimer / Math.max(0.1, aimDuration), 0, 1);
+
+      // Update predicted intercept target up until the last 0.16s (so last-second jukes/dashes dodge cleanly!)
+      if (liz.stateTimer > 0.16) {
+        const lead = 0.08;
+        liz.tongueTarget = [
+          fly.position[0] + fly.velocity[0] * lead,
+          fly.position[1] + fly.velocity[1] * lead,
+          fly.position[2] + fly.velocity[2] * lead,
+        ];
+      }
+      if (fly.dashTimer > 0) {
+        // Remember that the player actively evasive-dashed out of Rex's lock-on!
+        liz.flyStuckToTongue = false;
+      }
+
+      // Cancel if fly escaped far out of range before snap
+      if (liz.distToFly > strikeRange + 1.15) {
+        liz.aiState = 'CHASE';
+        liz.aimLockProgress = 0;
+        liz.stateTimer = 0.2;
+        return;
+      }
+
+      if (liz.stateTimer <= 0) {
+        // Clamp tongue max length cleanly
+        const mNow = computeMouthPos(liz.position, liz.yaw);
+        liz.mouthPos = mNow;
+        const dx = liz.tongueTarget[0] - mNow[0];
+        const dy = liz.tongueTarget[1] - mNow[1];
+        const dz = liz.tongueTarget[2] - mNow[2];
+        const d = Math.hypot(dx, dy, dz) || 1;
+        const maxReach = strikeRange + 0.35;
+        if (d > maxReach) {
+          const s = maxReach / d;
+          liz.tongueTarget = [mNow[0] + dx * s, mNow[1] + dy * s, mNow[2] + dz * s];
+        }
+        liz.aiState = 'TONGUE_EXTEND';
+        liz.stateTimer = 0.13; // 130ms lightning-fast whip!
+        liz.tongueExtension = 0;
+        events.push({ type: 'tongue_snap', position: [...mNow] });
+      }
+    } else if (liz.aiState === 'TONGUE_EXTEND') {
+      liz.stateTimer -= dt;
+      liz.tongueExtension = clamp(1 - liz.stateTimer / 0.13, 0, 1);
+      const t = liz.tongueExtension;
+      liz.tongueTip = [
+        mouth[0] + (liz.tongueTarget[0] - mouth[0]) * t,
+        mouth[1] + (liz.tongueTarget[1] - mouth[1]) * t,
+        mouth[2] + (liz.tongueTarget[2] - mouth[2]) * t,
+      ];
+
+      // Check sticky hit (Dash i-frames grant exciting invulnerable grazing dodge!)
+      const isInvulnDash = fly.dashTimer > FLY_DASH_DURATION * 0.25;
+      const hitDist = pointToSegmentDist(fly.position, mouth, liz.tongueTip);
+      const tipDist = dist3(fly.position, liz.tongueTip);
+
+      if (!isInvulnDash && (tipDist <= 0.19 || hitDist <= 0.13)) {
+        // CAUGHT BY THE LIZARD!
+        this.fly.caught = true;
+        liz.flyStuckToTongue = true;
+        liz.tongueTarget = [...fly.position];
+        liz.tongueTip = [...fly.position];
+        liz.aiState = 'CAUGHT_CHEW';
+        liz.stateTimer = 0;
+        this.stats.outcome = 'caught';
+        if (this.stats.mode === 'endless') {
+          this.stats.medal = computeEndlessMedal(this.stats.score);
+        }
+        events.push({ type: 'fly_caught', position: [...fly.position] });
+        return;
+      }
+
+      if (liz.stateTimer <= 0) {
+        // Missed! Check for thrilling CLOSE CALL / DASH DODGE bonus!
+        const minMissDist = Math.min(tipDist, hitDist);
+        const recentlyDashed = fly.dashTimer > 0 || fly.dashCooldown > 0.05;
+        if (!liz.closeCallAwarded && (minMissDist <= 0.78 || (recentlyDashed && minMissDist <= 2.1))) {
+          liz.closeCallAwarded = true;
+          this.stats.closeCalls += 1;
+          this.stats.combo = Math.min(8, this.stats.combo + 1);
+          this.stats.comboTimer = 8.0;
+          const pts = 150 * this.stats.combo;
+          this.stats.score += pts;
+          this.fly.stamina = Math.min(1.0, this.fly.stamina + 0.45);
+          events.push({
+            type: 'close_call',
+            position: [...fly.position],
+            label: recentlyDashed ? 'DASH DODGE!' : 'CLOSE CALL!',
+            points: pts,
+          });
+        }
+        liz.aiState = 'TONGUE_RETRACT';
+        liz.stateTimer = 0.26;
+      }
+    } else if (liz.aiState === 'TONGUE_RETRACT') {
+      liz.stateTimer -= dt;
+      liz.tongueExtension = clamp(liz.stateTimer / 0.26, 0, 1);
+      const t = liz.tongueExtension;
+      liz.tongueTip = [
+        mouth[0] + (liz.tongueTarget[0] - mouth[0]) * t,
+        mouth[1] + (liz.tongueTarget[1] - mouth[1]) * t,
+        mouth[2] + (liz.tongueTarget[2] - mouth[2]) * t,
+      ];
+      if (liz.stateTimer <= 0) {
+        liz.tongueExtension = 0;
+        liz.aimLockProgress = 0;
+        liz.aiState = 'COOLDOWN';
+        liz.stateTimer = 1.15 - liz.aggression * 0.35;
+      }
+    } else if (liz.aiState === 'COOLDOWN') {
+      liz.aimLockProgress = 0;
+      liz.tongueExtension = 0;
+      liz.tongueTip = [...mouth];
+      facePoint(fly.position, 5.0);
+      liz.stateTimer -= dt;
+      if (liz.stateTimer <= 0) {
+        liz.aiState = 'CHASE';
+        liz.stateTimer = 0.1;
+      }
+    }
+
+    // Also catch the fly if it flies straight into Rex's open jaws/head!
+    if (fly.dashTimer <= 0 && dist3(fly.position, mouth) < 0.22) {
+      this.fly.caught = true;
+      liz.flyStuckToTongue = true;
+      liz.tongueTarget = [...fly.position];
+      liz.tongueTip = [...fly.position];
+      liz.tongueExtension = 0.2;
+      liz.aiState = 'CAUGHT_CHEW';
+      liz.stateTimer = 0;
+      this.stats.outcome = 'caught';
+      if (this.stats.mode === 'endless') {
+        this.stats.medal = computeEndlessMedal(this.stats.score);
+      }
+      events.push({ type: 'fly_caught', position: [...fly.position] });
+    }
+  }
+}

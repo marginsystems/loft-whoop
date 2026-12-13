@@ -1,17 +1,17 @@
 {
-  "title": "Loft Whoop",
-  "summary": "Fly a 65mm Tiny-Whoop FPV drone at 60fps through a Cycles-baked sunlit loft — chase ghost laps or chain Acro power-loops and tight gaps.",
-  "description": "LOFT WHOOP puts you behind the 116-degree wide-angle lens of a 65mm brushless Tiny-Whoop micro-drone inside a sunlit multi-zone European designer loft baked with Blender Cycles global illumination.\n\nChoose between three instant-action modes and two race circuits:\n- GATE ATTACK (Track 1: Grand Loft 12G & Track 2: Micro Slalom 8G): Tear through a flowing 12-gate loft circuit or a tight 8-gate low-altitude slalom under dining tables, through an open oak shelf archway, over a timber mezzanine balcony, and around a crystal chandelier while chasing a glowing 3D Ghost Rival drone ribbon with live split deltas and engraved Bronze/Silver/Gold/Ace medals.\n- FREESTYLE 60S: Flip into unlocked Full Acro rates (or stay in Angle Assist) to chain Power Loops, Barrel Rolls, Split-S dives, registered micro-gaps, and continuous DANGER CLOSE obstacle skims up to an 8x combo multiplier.\n- FREE FLIGHT: Cruise the sunlit loft, dial in camera uptilt, and practice tight gaps at your own pace.\n\nSwitch seamlessly between Angle Assist (instant keyboard + mouse flow) and Full Acro (plus Mode 2 Web Gamepad support), toggle crystal-clear HD Digital or nostalgic 5.8GHz Analog DVR optics, and hear authentic procedural 4-motor brushless audio react to every punch-out and duct-guard bounce.",
+  "title": "Buzz Out — Fly vs. Lizard",
+  "summary": "You're a tiny housefly trapped in a sunlit Cycles-baked loft with Rex, a giant hungry gecko. Snatch 6 sugar snacks, dodge his sticky pink tongue, and dash out the window!",
+  "description": "BUZZ OUT drops you inside a sunlit European designer loft baked with Blender Cycles global illumination — as a tiny iridescent housefly trying to escape Rex, a giant predatory house gecko!\n\n- BUTTER-SMOOTH, ZERO-HEADACHE CONTROLS: Move your mouse 1:1 to turn and pitch smoothly with a rock-steady level horizon (no fisheye distortion or disorienting rolling!). Fly with WASD, climb/dive with Space/C, and tap Shift or Right-Click for an invulnerable Buzz-Dash air dodge.\n- SMART SURFACE-CLIMBING PREDATOR: Rex scrambles across the floor, oak dining table, coffee table, leather sofa, open shelves, study desk, mezzanine balcony, and window sills. Watch his independently swiveling golden eyes track you, spot his glowing orange warning throat pouch inflate, and dodge his lightning-fast wet pink sticky tongue for CLOSE CALL and DASH DODGE combo bonuses!\n- TWO INSTANT-ACTION MODES:\n  1. ESCAPE RUN: Devour 6 glowing sugar snacks (Croissant Crumb, Sweet Apple Drop, Coffee Sugar Cube, Desk Lamp Nectar, Chandelier Honey, Mezzanine Dewdrop) to pop open the sunlit Escape Window — then outmaneuver Rex's frenzy guard and fly outside to freedom!\n  2. ENDLESS SWARM: Infinite respawning snacks and escalating predator speed — chain up to an 8x combo multiplier.\n- Toggle seamlessly between 3rd-Person Chase View (default) and Clean 1st-Person View with V, powered by 10 bespoke ElevenLabs creature & loft sound effects.",
   "developer": "Margin Systems",
   "developer_url": "https://github.com/marginsystems",
   "source_url": "https://github.com/marginsystems/loft-whoop",
   "license_url": "https://github.com/marginsystems/loft-whoop/blob/main/LICENSE",
   "contact_email": "contact@mergestorm.ai",
   "engine": "three-js",
-  "genre": "racing",
+  "genre": "action",
   "license": "mit",
   "cover": "cover.jpg",
-  "controls": "WASD pitch/roll, Mouse or Q/E/Arrows yaw, Space/Shift throttle, Tab Angle/Acro, V HD/DVR optics, G prop guards, T/F Turtle Mode, R reset, M mute, P/Esc pause. Supports Mode 2 Web Gamepad.",
+  "controls": "Mouse: 1:1 Turn & Pitch (level horizon) · WASD: Fly & Strafe · Space/C: Climb/Dive · Shift/Right-Click: Buzz-Dash Dodge · V: 3rd/1st Person · R: Instant Restart · M: Mute · P/Esc: Pause",
   "rights_confirmed": true,
   "policy_confirmed": true
 }

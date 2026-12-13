@@ -1,186 +1,155 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>LOFT WHOOP — 65mm Sunlit Loft FPV</title>
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2314110c'/%3E%3Ccircle cx='10' cy='10' r='5' fill='none' stroke='%23ffba42' stroke-width='2.4'/%3E%3Ccircle cx='22' cy='10' r='5' fill='none' stroke='%23ffba42' stroke-width='2.4'/%3E%3Ccircle cx='10' cy='22' r='5' fill='none' stroke='%235ce6ff' stroke-width='2.4'/%3E%3Ccircle cx='22' cy='22' r='5' fill='none' stroke='%235ce6ff' stroke-width='2.4'/%3E%3C/svg%3E" />
+    <title>BUZZ OUT — Fly vs. Lizard</title>
+    <link rel="icon" href="data:," />
     <link rel="stylesheet" href="./src/style.css" />
   </head>
   <body>
     <canvas id="viewport"></canvas>
 
-    <!-- Title Screen Overlay (Floats cleanly over live Cycles-lit loft beauty fly-through) -->
-    <div id="title-overlay">
-      <div class="title-top-bar">
-        <span class="osd-tag">CYCLES GI · 65MM BRUSHLESS</span>
-        <span class="osd-tag" id="title-pb-tag">PAR 00:28.500</span>
+    <!-- Diegetic screen-space target pip (nearest Sugar Snack or Open Escape Window) -->
+    <div id="waypoint-pip" class="waypoint-pip hidden">
+      <div class="waypoint-diamond"></div>
+      <span id="waypoint-label" class="waypoint-label">SNACK · 3.2M</span>
+    </div>
+
+    <!-- Subtle reticle & predator lock-on warning ring -->
+    <div id="reticle" class="reticle hidden">
+      <div class="reticle-dot"></div>
+      <div id="reticle-warn-ring" class="reticle-warn-ring"></div>
+    </div>
+
+    <!-- Clean Unobtrusive Gameplay HUD -->
+    <div id="hud" class="hud hidden">
+      <!-- Top-left Objective Card (clears OWA top-left corner chip at top: 56px) -->
+      <div class="hud-card hud-tl">
+        <div class="hud-eyebrow" id="hud-mode-tag">ESCAPE RUN</div>
+        <div class="hud-snacks-row">
+          <span class="hud-snacks-label" id="hud-snacks-label">SNACKS 0 / 6</span>
+          <div class="hud-pips" id="hud-snack-pips"></div>
+        </div>
+        <div class="hud-objective" id="hud-objective">Eat 6 sugar snacks to unlock the sunlit window!</div>
       </div>
 
-      <div class="title-center">
-        <h1 class="title-logo">LOFT WHOOP</h1>
-        <p class="title-sub">INDOOR MICRO-DRONE RACING &amp; FREESTYLE STUNTS</p>
-
-        <div class="mode-selector" role="tablist" aria-label="Flight Mode">
-          <button class="mode-pill active" data-mode="gate-attack">GATE ATTACK</button>
-          <button class="mode-pill" data-mode="freestyle">FREESTYLE 60S</button>
-          <button class="mode-pill" data-mode="free-flight">FREE FLIGHT</button>
+      <!-- Top-center Timer, Score & Threat Banner -->
+      <div class="hud-tc">
+        <div class="hud-timer-pill">
+          <span id="hud-timer" class="hud-timer">00:00.0</span>
+          <span class="hud-sep">·</span>
+          <span id="hud-score" class="hud-score">0 PTS</span>
+          <span id="hud-combo" class="hud-combo hidden">×2</span>
         </div>
-
-        <div class="track-selector" id="title-track-selector" role="tablist" aria-label="Race Circuit">
-          <button class="track-pill active" data-track="grand-loft">TRACK 1 · GRAND LOFT (12G · 28S PAR)</button>
-          <button class="track-pill" data-track="micro-slalom">TRACK 2 · MICRO SLALOM (8G · 16S PAR)</button>
-        </div>
-
-        <button id="arm-btn" class="arm-btn" disabled>LOADING CYCLES LOFT...</button>
-        <div class="load-track" id="load-track">
-          <div class="load-fill" id="load-fill"></div>
-        </div>
+        <div id="hud-threat" class="hud-threat safe">REX: STALKING</div>
+        <div id="hud-callout" class="hud-callout hidden">CLOSE CALL +150!</div>
       </div>
 
-      <div class="title-controls-bar">
-        <span><b>W A S D</b> PITCH / ROLL</span>
-        <span><b>Q E / MOUSE</b> YAW</span>
-        <span><b>SPACE / SHIFT</b> THROTTLE</span>
-        <span><b>TAB</b> ANGLE / ACRO</span>
-        <span><b>V</b> HD / DVR</span>
-        <span><b>G</b> GUARDS</span>
-        <span><b>GAMEPAD</b> MODE 2</span>
+      <!-- Top-right Utility Pills -->
+      <div class="hud-tr">
+        <button id="btn-hud-cam" class="hud-pill" type="button">[V] 3RD PERSON</button>
+        <button id="btn-hud-mute" class="hud-pill" type="button">[M] AUDIO</button>
+        <button id="btn-hud-pause" class="hud-pill" type="button">[P] PAUSE</button>
+      </div>
+
+      <!-- Unlock Mouse Lock Reminder (hidden automatically once pointer lock is active) -->
+      <div id="mouse-lock-hint" class="mouse-lock-hint hidden">
+        Click anywhere to lock mouse &amp; steer effortlessly (or drag / Q &amp; E)
+      </div>
+
+      <!-- Bottom-center Dash Stamina & Controls Strip -->
+      <div class="hud-bc">
+        <div class="stamina-wrap">
+          <span class="stamina-label">BUZZ-DASH [SHIFT / R-CLICK]</span>
+          <div class="stamina-track">
+            <div id="stamina-fill" class="stamina-fill"></div>
+          </div>
+        </div>
+        <div id="hud-controls-strip" class="hud-controls-strip">
+          <span><b>MOUSE</b> Turn &amp; Aim</span>
+          <span><b>WASD</b> Fly</span>
+          <span><b>SPACE / C</b> Up / Down</span>
+          <span><b>SHIFT</b> Dash Dodge</span>
+          <span><b>V</b> View</span>
+          <span><b>R</b> Retry</span>
+        </div>
       </div>
     </div>
 
-    <!-- Native Betaflight / DJI FPV Goggle OSD -->
-    <div id="osd" class="hidden">
-      <!-- Top-Center Race / Freestyle Telemetry -->
-      <div class="osd-top-center">
-        <div class="osd-mode-row">
-          <span id="osd-mode-label">GRAND LOFT</span>
-          <span class="osd-sep">·</span>
-          <span id="osd-progress">GATE 01/12</span>
+    <!-- Title Overlay (Anchored cleanly to left so Rex & the hovering Fly shine in the sunlit loft!) -->
+    <div id="title-overlay" class="overlay title-layout">
+      <div class="title-panel">
+        <div class="badge-row">
+          <span class="badge-sun">SUNLIT LOFT SURVIVAL</span>
+          <span id="title-best-tag" class="badge-best">BEST ESCAPE: --</span>
         </div>
-        <div class="osd-timer-row">
-          <span id="osd-timer">00:00.000</span>
-          <span id="osd-delta" class="osd-delta hidden">-0.00s</span>
+        <h1 class="game-title">BUZZ OUT</h1>
+        <p class="game-tagline">
+          You're a tiny housefly trapped in a sunlit loft with <strong>Rex</strong>, a giant hungry gecko.
+          Snatch <strong>6 sugar snacks</strong>, dodge his sticky pink tongue, and dash out the sunlit window!
+        </p>
+
+        <div class="mode-row">
+          <button class="mode-btn active" data-mode="escape" type="button">
+            <strong>ESCAPE RUN</strong>
+            <span>Eat 6 snacks &amp; escape out the window</span>
+          </button>
+          <button class="mode-btn" data-mode="endless" type="button">
+            <strong>ENDLESS SWARM</strong>
+            <span>Infinite snacks &amp; close-call combo chase</span>
+          </button>
         </div>
-        <div class="osd-sub-row" id="osd-sub-row">LAP 1 · GOLD PAR 00:28.500</div>
-      </div>
 
-      <!-- Top-Left Minimal Status / REC dot in DVR -->
-      <div class="osd-top-left">
-        <div id="osd-rec" class="osd-rec hidden"><span class="rec-dot"></span>DVR REC</div>
-        <div id="osd-best" class="osd-mini">PAR 00:28.500</div>
-      </div>
-
-      <!-- Top-Right Next Gate Name / Combo Timer -->
-      <div class="osd-top-right">
-        <div id="osd-target-label" class="osd-mini">NEXT: SALON LAUNCH</div>
-        <div id="osd-combo-bar-wrap" class="osd-combo-wrap hidden">
-          <span id="osd-mult-badge">×1</span>
-          <div class="osd-combo-track"><div id="osd-combo-fill"></div></div>
+        <div class="controls-card">
+          <div><b>MOUSE</b> — Smooth 1:1 Turn &amp; Pitch (zero camera tilt)</div>
+          <div><b>W A S D</b> — Fly &amp; Strafe &nbsp;·&nbsp; <b>SPACE / C</b> — Climb / Dive</div>
+          <div><b>SHIFT / RIGHT-CLICK</b> — Buzz-Dash Dodge (invulnerable burst!)</div>
         </div>
-      </div>
 
-      <!-- Engraved Lap Complete Celebration Banner (non-blocking for seamless hotlaps!) -->
-      <div id="lap-celebration" class="lap-celebration hidden">
-        <div class="medal-emblem" id="lap-medal-emblem">GOLD</div>
-        <div class="lap-cel-info">
-          <div class="lap-cel-head">
-            <span id="lap-cel-title">LAP COMPLETE</span>
-            <span class="score-rec-badge">SCORE RECORDED</span>
-          </div>
-          <div class="lap-cel-time" id="lap-cel-time">00:27.410 <span class="lap-cel-delta ahead">-1.09s</span></div>
-          <div class="lap-cel-meta" id="lap-cel-meta">BEST SPLIT: DINING UNDERPASS -0.42s · [R] INSTANT HOTLAP</div>
+        <div id="load-bar" class="load-bar">
+          <div id="load-fill" class="load-fill"></div>
         </div>
-      </div>
 
-      <!-- Center FPV Crosshair + Dynamic SVG Artificial Horizon -->
-      <div class="osd-center">
-        <svg id="horizon-svg" viewBox="-120 -120 240 240" width="220" height="220" aria-hidden="true">
-          <g id="horizon-group">
-            <line x1="-68" y1="0" x2="-26" y2="0" class="ah-line" />
-            <line x1="26" y1="0" x2="68" y2="0" class="ah-line" />
-            <line x1="-68" y1="0" x2="-68" y2="7" class="ah-line" />
-            <line x1="68" y1="0" x2="68" y2="7" class="ah-line" />
-            <line x1="-34" y1="-26" x2="-16" y2="-26" class="ah-tick" />
-            <line x1="16" y1="-26" x2="34" y2="-26" class="ah-tick" />
-            <line x1="-34" y1="26" x2="-16" y2="26" class="ah-tick" />
-            <line x1="16" y1="26" x2="34" y2="26" class="ah-tick" />
-          </g>
-          <!-- Static center boresight crosshair -->
-          <line x1="-10" y1="0" x2="-4" y2="0" class="ch-line" />
-          <line x1="4" y1="0" x2="10" y2="0" class="ch-line" />
-          <line x1="0" y1="-10" x2="0" y2="-4" class="ch-line" />
-          <line x1="0" y1="4" x2="0" y2="10" class="ch-line" />
-          <circle cx="0" cy="0" r="1.4" class="ch-dot" />
-        </svg>
-
-        <div id="osd-danger" class="osd-danger hidden">DANGER CLOSE ×2</div>
-        <div id="osd-callout" class="osd-callout hidden">POWER LOOP +450</div>
-        <div id="osd-turtle-warn" class="osd-warn hidden">INVERTED · PRESS [T] TURTLE MODE</div>
-      </div>
-
-      <!-- Bottom-Left Battery Voltage, Flight Mode, Feed Mode -->
-      <div class="osd-bottom-left">
-        <div class="osd-batt-row">
-          <span id="osd-batt">1S 4.22V</span>
-          <span class="osd-badge" id="osd-flight-badge">ANGLE</span>
-          <span class="osd-badge" id="osd-feed-badge">HD</span>
-        </div>
-        <div class="osd-mini" id="osd-armed-line">ARMED · CAM 25° · [P] MENU</div>
-      </div>
-
-      <!-- Bottom-Right Throttle Bar & Airspeed -->
-      <div class="osd-bottom-right">
-        <div class="osd-speed-col">
-          <div id="osd-speed">00 <span class="osd-unit">KM/H</span></div>
-          <div id="osd-alt" class="osd-mini">ALT 0.1M · THR 31%</div>
-        </div>
-        <div class="thr-bar-track">
-          <div class="thr-bar-fill" id="osd-thr-fill"></div>
-        </div>
-      </div>
-
-      <!-- Compact Bottom-Center Key Reminders -->
-      <div class="osd-bottom-center" id="osd-key-strip">
-        [TAB] ACRO &nbsp; [V] DVR &nbsp; [G] GUARDS &nbsp; [R] RESET &nbsp; [M] MUTE &nbsp; [P] PAUSE
+        <button id="play-btn" class="primary-btn" type="button" disabled>LOADING SUNLIT LOFT...</button>
       </div>
     </div>
 
-    <!-- Clean Minimal FPV Goggle Menu / Pause / Finish Overlay -->
-    <div id="pause-overlay" class="hidden">
-      <div class="pause-panel">
-        <div class="pause-title" id="pause-heading">FLIGHT PAUSED</div>
+    <!-- Pause / Caught / Escaped Modal -->
+    <div id="modal-overlay" class="overlay modal-layout hidden">
+      <div class="modal-card">
+        <div id="modal-badge" class="modal-badge">PAUSED</div>
+        <h2 id="modal-title" class="modal-title">FLIGHT PAUSED</h2>
+        <p id="modal-subtitle" class="modal-subtitle">Catch your breath before Rex spots you.</p>
 
-        <div class="finish-card hidden" id="finish-card">
-          <div class="medal-emblem large" id="finish-medal-emblem">GOLD</div>
-          <div class="finish-details">
-            <div class="finish-main" id="finish-main">8,420 PTS</div>
-            <div class="finish-sub" id="finish-sub">BEST CHAIN ×6 · BEST RUN 8,420 PTS</div>
-            <span class="score-rec-badge">SCORE RECORDED</span>
+        <div id="modal-stats" class="modal-stats hidden">
+          <div class="stat-box">
+            <span class="stat-k">TIME</span>
+            <strong id="stat-time" class="stat-v">00:00.0</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-k">SCORE</span>
+            <strong id="stat-score" class="stat-v">0</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-k">SNACKS</span>
+            <strong id="stat-snacks" class="stat-v">0/6</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-k">CLOSE CALLS</span>
+            <strong id="stat-dodges" class="stat-v">0</strong>
           </div>
         </div>
 
-        <div class="pause-actions">
-          <button id="btn-resume" class="osd-btn primary">RESUME FLIGHT</button>
-          <button id="btn-restart" class="osd-btn">INSTANT HOTLAP [R]</button>
+        <div class="modal-actions">
+          <button id="modal-primary-btn" class="primary-btn" type="button">RESUME</button>
+          <button id="modal-retry-btn" class="secondary-btn" type="button">RESTART [R]</button>
         </div>
 
-        <div class="pause-grid">
-          <button class="osd-btn mode-switch" data-mode="gate-attack">GATE ATTACK</button>
-          <button class="osd-btn mode-switch" data-mode="freestyle">FREESTYLE 60S</button>
-          <button class="osd-btn mode-switch" data-mode="free-flight">FREE FLIGHT</button>
-        </div>
-
-        <div class="pause-track-row">
-          <button class="osd-btn track-switch active" data-track="grand-loft">TRACK 1: GRAND LOFT (12G)</button>
-          <button class="osd-btn track-switch" data-track="micro-slalom">TRACK 2: MICRO SLALOM (8G)</button>
-        </div>
-
-        <div class="pause-toggles">
-          <button id="btn-toggle-flight" class="osd-btn">FLIGHT: ANGLE ASSIST</button>
-          <button id="btn-toggle-feed" class="osd-btn">OPTICS: HD DIGITAL</button>
-          <button id="btn-toggle-guards" class="osd-btn">PROP GUARDS: ON</button>
-          <button id="btn-toggle-mute" class="osd-btn">AUDIO: ON</button>
+        <div class="modal-toggles">
+          <button id="modal-cam-btn" class="mini-btn" type="button">CAMERA: 3RD PERSON</button>
+          <button id="modal-mute-btn" class="mini-btn" type="button">AUDIO: ON</button>
+          <button id="modal-menu-btn" class="mini-btn" type="button">TITLE MENU</button>
         </div>
       </div>
     </div>

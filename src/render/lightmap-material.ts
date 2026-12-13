@@ -28,7 +28,8 @@ export function patchCyclesLightmapMaterial(
   }
 
   const prevCompile = mat.onBeforeCompile;
-  mat.customProgramCacheKey = () => `loft_cycles_hdr_lm_v1_${mat.name}`;
+  // Unified cache key across all Cycles lightmapped loft materials so Three.js shares 1 shader program!
+  mat.customProgramCacheKey = () => 'loft_cycles_hdr_lm_v2';
   mat.onBeforeCompile = (shader, renderer) => {
     if (prevCompile) prevCompile(shader, renderer);
 
