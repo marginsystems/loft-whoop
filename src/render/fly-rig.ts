@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { FlyState } from '../types.ts';
+import { patchLoftBounceMaterial } from './loft-bounce.ts';
 
 /**
  * Articulated 3D Housefly Player Character (`public/models/fly.glb`) + Dash Wind Trail + Subtle Aura.
@@ -62,6 +63,7 @@ export class FlyVisualRig {
               m.side = THREE.DoubleSide;
               m.depthWrite = false;
             }
+            patchLoftBounceMaterial(m);
           }
         }
       }

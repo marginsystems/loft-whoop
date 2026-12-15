@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { SnackItem, SnackKind, Vec3Tuple } from '../types.ts';
 import { ESCAPE_WINDOW_POS } from '../sim/lizard-ai.ts';
+import { patchLoftBounceMaterial } from './loft-bounce.ts';
 
 interface SnackVisual {
   id: string;
@@ -121,13 +122,15 @@ export class LoftInteractablesVisuals {
             ? new THREE.DodecahedronGeometry(0.08, 0)
             : new THREE.OctahedronGeometry(0.085, 1);
 
-      const coreMat = new THREE.MeshStandardMaterial({
-        color: palette.core,
-        emissive: palette.emissive,
-        emissiveIntensity: 0.72,
-        roughness: 0.22,
-        metalness: 0.12,
-      });
+      const coreMat = patchLoftBounceMaterial(
+        new THREE.MeshStandardMaterial({
+          color: palette.core,
+          emissive: palette.emissive,
+          emissiveIntensity: 0.72,
+          roughness: 0.22,
+          metalness: 0.12,
+        }),
+      );
       const core = new THREE.Mesh(coreGeom, coreMat);
       root.add(core);
 

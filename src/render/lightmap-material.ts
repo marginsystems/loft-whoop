@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { LoftManifest } from '../types.ts';
+import { patchLoftStaticSpecularBounceMaterial } from './loft-bounce.ts';
 
 /**
  * Applies Blender 4.4 Cycles Metal HDR multi-bounce GI lightmaps onto Three.js MeshStandardMaterials
@@ -168,6 +169,7 @@ export function applyCyclesLightmapsToLoft(
 
       const mat = srcMat.clone();
       patchCyclesLightmapMaterial(mat, lmTex, manifest.lightmapScale);
+      patchLoftStaticSpecularBounceMaterial(mat);
       clonedCache.set(cacheKey, mat);
       return mat;
     };

@@ -10,6 +10,9 @@ export default defineConfig({
     port: 5203,
     strictPort: true,
   },
+  worker: {
+    format: 'es',
+  },
   build: {
     target: 'es2022',
     sourcemap: false,

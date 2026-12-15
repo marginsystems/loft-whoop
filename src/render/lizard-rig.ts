@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { LizardState, Vec3Tuple } from '../types.ts';
+import { patchLoftBounceMaterial } from './loft-bounce.ts';
 
 interface LizardParts {
   body: THREE.Object3D | null;
@@ -64,20 +65,24 @@ export class LizardVisualRig {
     this.group.add(this.threatLight);
 
     // Glossy wet pink sticky tongue shaft + sticky club tip
-    const tongueMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(0xf0567a),
-      roughness: 0.16,
-      metalness: 0.02,
-      emissive: new THREE.Color(0x521020),
-      emissiveIntensity: 0.35,
-    });
-    const tipMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(0xff7898),
-      roughness: 0.10,
-      metalness: 0.05,
-      emissive: new THREE.Color(0x881834),
-      emissiveIntensity: 0.45,
-    });
+    const tongueMat = patchLoftBounceMaterial(
+      new THREE.MeshStandardMaterial({
+        color: new THREE.Color(0xf0567a),
+        roughness: 0.16,
+        metalness: 0.02,
+        emissive: new THREE.Color(0x521020),
+        emissiveIntensity: 0.35,
+      }),
+    );
+    const tipMat = patchLoftBounceMaterial(
+      new THREE.MeshStandardMaterial({
+        color: new THREE.Color(0xff7898),
+        roughness: 0.10,
+        metalness: 0.05,
+        emissive: new THREE.Color(0x881834),
+        emissiveIntensity: 0.45,
+      }),
+    );
 
     const shaftGeom = new THREE.CylinderGeometry(0.015, 0.024, 1.0, 10, 1);
     this.tongueShaft = new THREE.Mesh(shaftGeom, tongueMat);
@@ -122,6 +127,7 @@ export class LizardVisualRig {
             if (m.name.includes('Liz_Throat')) {
               this.throatMat = m;
             }
+            patchLoftBounceMaterial(m);
           }
         }
       }

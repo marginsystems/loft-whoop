@@ -4,6 +4,8 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import type { CameraViewMode, GameMode, LoftManifest, SimEvent, Vec3Tuple } from './types.ts';
 import { applyCyclesLightmapsToLoft, loadCyclesLightMaps } from './render/lightmap-material.ts';
+import { buildLoftBounceScene } from './render/loft-bounce-scene.ts';
+import { createLoftBounceController } from './render/loft-bounce.ts';
 import { createGoldenSkyDome, createLoftAtmosphere } from './render/atmosphere.ts';
 import { createCinemaPostPipeline } from './render/post-pipeline.ts';
 import { FlyVisualRig } from './render/fly-rig.ts';
@@ -191,6 +193,10 @@ async function boot(): Promise<void> {
   setProgress(10, 'LOADING SUNLIT LOFT...');
   const manifestRes = await fetch('./loft_manifest.json');
   const manifest = (await manifestRes.json()) as LoftManifest;
+
+  // Start async Web Worker bounce lightfield bake in parallel with asset streaming
+  const bounce = createLoftBounceController(buildLoftBounceScene(manifest));
+  window.addEventListener('beforeunload', () => bounce.dispose());
 
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();
@@ -417,7 +423,9 @@ async function boot(): Promise<void> {
     showCallout(mode === 'escape' ? 'EAT 6 SNACKS — DODGE REX!' : 'ENDLESS SWARM — DON’T GET EATEN!', false, 2.5);
 
     try {
-      canvas.requestPointerLock?.();
+      Promise.resolve(canvas.requestPointerLock?.()).catch(() => {
+        // Fallback drag + Q/E remains active
+      });
     } catch {
       // Fallback drag + Q/E remains active
     }
@@ -448,7 +456,9 @@ async function boot(): Promise<void> {
       audio.setActive(true);
       input.clearAccumulators();
       try {
-        canvas.requestPointerLock?.();
+        Promise.resolve(canvas.requestPointerLock?.()).catch(() => {
+          // Ignore
+        });
       } catch {
         // Ignore
       }
@@ -491,7 +501,9 @@ async function boot(): Promise<void> {
   canvas.addEventListener('click', () => {
     if (screenState === 'playing' && !input.isPointerLocked()) {
       try {
-        canvas.requestPointerLock?.();
+        Promise.resolve(canvas.requestPointerLock?.()).catch(() => {
+          // Ignore
+        });
       } catch {
         // Ignore
       }
@@ -742,6 +754,28 @@ async function boot(): Promise<void> {
   window.__BUZZ_OUT__ = {
     ready: true,
     sim,
+    getBounceStats: () => bounce.stats(),
+    setBounceEnabled: (on: boolean) => {
+      bounce.setEnabled(Boolean(on));
+    },
+    setCameraOverride: (pos: Vec3Tuple | null, target?: Vec3Tuple, fov?: number) => {
+      if (pos === null || target === undefined) {
+        qaCameraOverride = null;
+        // Restore overlays hidden by the override path for the current screen state
+        titleOverlay.classList.toggle('hidden', screenState !== 'title');
+        hud.classList.toggle('hidden', screenState === 'title');
+        reticle.classList.toggle('hidden', screenState !== 'playing');
+        hudControlsStrip.classList.remove('hidden');
+        return;
+      }
+      qaCameraOverride = { pos, target, fov };
+      titleOverlay.classList.add('hidden');
+      hud.classList.add('hidden');
+      reticle.classList.add('hidden');
+      waypointPip.classList.add('hidden');
+      hudControlsStrip.classList.add('hidden');
+      mouseLockHint.classList.add('hidden');
+    },
     getState: () => {
       camera.updateMatrixWorld();
       const rightY = camera.matrixWorld.elements[1];
@@ -886,7 +920,15 @@ async function boot(): Promise<void> {
     lastNow = now;
     elapsedClock += dt;
 
-    if (screenState === 'title') {
+    if (qaCameraOverride) {
+      camera.fov = qaCameraOverride.fov ?? 60;
+      camera.updateProjectionMatrix();
+      camera.position.set(...qaCameraOverride.pos);
+      camera.lookAt(...qaCameraOverride.target);
+      flyRig.update(sim.fly, elapsedClock, true);
+      lizardRig.update(sim.lizard, sim.fly.position, elapsedClock);
+      interactables.update(sim.snacks, sim.stats.windowUnlocked, elapsedClock, dt);
+    } else if (screenState === 'title') {
       // Unobstructed sunlit showcase: Rex perched heroically on the oak dining table staring straight up at your hovering fly!
       const t = elapsedClock * 0.32;
       const flyDemoPos: Vec3Tuple = [1.22 + Math.sin(t * 2.1) * 0.14, 1.38 + Math.sin(t * 3.2) * 0.06, 1.65 + Math.cos(t * 1.6) * 0.12];
@@ -913,14 +955,6 @@ async function boot(): Promise<void> {
       flyRig.update(sim.fly, elapsedClock, true);
       lizardRig.update(sim.lizard, sim.fly.position, elapsedClock);
       interactables.update(sim.snacks, false, elapsedClock, dt);
-    } else if (qaCameraOverride) {
-      camera.fov = qaCameraOverride.fov ?? 60;
-      camera.updateProjectionMatrix();
-      camera.position.set(...qaCameraOverride.pos);
-      camera.lookAt(...qaCameraOverride.target);
-      flyRig.update(sim.fly, elapsedClock, true);
-      lizardRig.update(sim.lizard, sim.fly.position, elapsedClock);
-      interactables.update(sim.snacks, sim.stats.windowUnlocked, elapsedClock, dt);
     } else if (screenState === 'playing' || screenState === 'caught') {
       const sample = screenState === 'playing'
         ? input.sample(dt)
@@ -1000,6 +1034,7 @@ async function boot(): Promise<void> {
       interactables.update(sim.snacks, sim.stats.windowUnlocked, elapsedClock, dt);
     }
 
+    bounce.update(elapsedClock);
     atmosphere.update(elapsedClock, dt, screenState === 'playing' ? sim.fly.position : undefined, 0.25);
     const danger =
       screenState === 'playing' && (sim.lizard.aiState === 'AIM_LOCK' || sim.lizard.aiState === 'TONGUE_EXTEND')
