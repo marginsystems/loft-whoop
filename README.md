@@ -4,6 +4,8 @@
 
 [![Listed on Open Web Arcade](https://openwebarcade.com/badge.svg)](https://openwebarcade.com/games/loft-whoop)
 
+Open Web Arcade also lists other [open-source Three.js games](https://openwebarcade.com/engine/three-js).
+
 **Buzz Out** is a photorealistic Cycles-baked 3D survival action game running at a locked 60 FPS in your browser: you're a tiny iridescent housefly trapped inside a sunlit designer loft with **Rex**, a giant hungry house gecko hunting you across the furniture!
 
 ![Buzz Out — Rex snapping his sticky pink tongue at the housefly](docs/cover.jpg)
