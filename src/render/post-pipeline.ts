@@ -158,7 +158,7 @@ export function createCinemaPostPipeline(
   scene: THREE.Scene,
   camera: THREE.PerspectiveCamera,
 ): CinemaPostPipeline {
-  const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  const pixelRatio = renderer.getPixelRatio();
   const w = Math.max(2, Math.floor(window.innerWidth * pixelRatio));
   const h = Math.max(2, Math.floor(window.innerHeight * pixelRatio));
 

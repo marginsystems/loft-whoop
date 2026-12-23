@@ -175,6 +175,7 @@ export interface SimEvent {
     | 'lizard_step'
     | 'tongue_snap'
     | 'close_call'
+    | 'warning_shot'
     | 'fly_caught'
     | 'window_unlocked'
     | 'fly_escaped';

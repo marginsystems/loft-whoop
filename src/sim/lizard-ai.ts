@@ -12,11 +12,29 @@ import type {
   Vec3Tuple,
 } from '../types.ts';
 import { pointToOBB, type RoomShell } from './collision.ts';
-import { createInitialFlyState, FLY_DASH_DURATION, stepFlyPhysics } from './fly-physics.ts';
+import { createInitialFlyState, FLY_DASH_COOLDOWN, FLY_DASH_DURATION, stepFlyPhysics } from './fly-physics.ts';
 
 export const ESCAPE_WINDOW_POS: Vec3Tuple = [0.0, 2.15, 3.22];
 export const ESCAPE_WINDOW_RADIUS = 0.56;
 export const SNACKS_REQUIRED_FOR_ESCAPE = 6;
+
+/**
+ * How much gentler Rex is before the first snack. It fades out with every snack and is gone at `snacks`,
+ * so a new player learns the dash from slow, short strikes and everybody else meets the full Rex.
+ */
+export const WARM_UP = {
+  snacks: 3,
+  /** Metres taken off his reach. */
+  reach: 0.5,
+  /** Seconds added to the crouch before a strike. */
+  warning: 0.5,
+  /** Seconds added to the moment before the strike when his aim no longer follows the fly. */
+  commit: 0.3,
+  /** Seconds added to his rest after a miss. */
+  rest: 1.4,
+  /** Metres per second taken off his run. */
+  speed: 0.5,
+};
 
 /** Curated elevation-accurate furniture & floor perches across the Cycles-baked sunlit loft. */
 export const LOFT_PERCHES: readonly LizardPerch[] = [
@@ -129,7 +147,12 @@ export class FlyVsLizardSim {
   lizard: LizardState;
   snacks: SnackItem[];
   stats: GameSessionStats;
+  /** While true the clock stands still and Rex only watches. The player's first move ends it; looking around does not. */
+  waiting = false;
+  /** Strikes that miss on purpose. A player who has never dodged gets one, so the first lesson is not the last. */
+  warningShots = 0;
   private stepSoundAccum = 0;
+  private sinceDash = Infinity;
 
   constructor(shell: RoomShell, colliders: readonly ColliderOBB[], mode: GameMode = 'escape') {
     this.shell = shell;
@@ -203,6 +226,7 @@ export class FlyVsLizardSim {
     this.snacks = this.createSnacks(mode);
     this.stats = this.createInitialStats(mode);
     this.stepSoundAccum = 0;
+    this.sinceDash = Infinity;
   }
 
   /** Chooses the neighbor perch (or current perch) that gets Rex closest to a target 3D point. */
@@ -237,6 +261,14 @@ export class FlyVsLizardSim {
       return events;
     }
 
+    if (this.waiting) {
+      if (input.forward === 0 && input.strafe === 0 && input.vertical === 0 && !input.dashPressed) {
+        this.fly = stepFlyPhysics(this.fly, input, this.shell, this.colliders, dt).state;
+        return events;
+      }
+      this.waiting = false;
+    }
+
     this.stats.elapsedSec += dt;
     if (this.stats.comboTimer > 0) {
       this.stats.comboTimer = Math.max(0, this.stats.comboTimer - dt);
@@ -248,7 +280,9 @@ export class FlyVsLizardSim {
     // 1. Step Agile Fly Flight Physics
     const flyRes = stepFlyPhysics(this.fly, input, this.shell, this.colliders, dt);
     this.fly = flyRes.state;
+    this.sinceDash += dt;
     if (flyRes.dashedNow) {
+      this.sinceDash = 0;
       events.push({ type: 'fly_dash', position: [...this.fly.position] });
     }
     if (this.fly.lastImpact && this.fly.lastImpact.speed > 0.65) {
@@ -357,8 +391,10 @@ export class FlyVsLizardSim {
     liz.distToFly = dist3(mouth, fly.position);
     liz.hasLineOfSight = liz.distToFly < 3.6 && hasClearTongueLOS(mouth, fly.position, this.colliders);
 
-    const strikeRange = 2.45 + liz.aggression * 0.50; // 2.54m .. 2.95m tongue reach!
-    const aimDuration = 0.72 - liz.aggression * 0.18; // 0.72s down to 0.54s crisp readable telegraph!
+    const gentle = clamp(1 - this.stats.snacksEaten / WARM_UP.snacks, 0, 1);
+    const strikeRange = 2.45 + liz.aggression * 0.50 - gentle * WARM_UP.reach; // tongue reach, 2.95m at full aggression
+    const aimDuration = 0.72 - liz.aggression * 0.18 + gentle * WARM_UP.warning; // readable telegraph, down to 0.54s
+    const commitTime = 0.16 + gentle * WARM_UP.commit;
 
     // Helper: smoothly turn Rex toward a world point
     const facePoint = (pt: Vec3Tuple, rate: number) => {
@@ -380,7 +416,7 @@ export class FlyVsLizardSim {
       // Move smoothly along perch graph if currently traveling
       if (liz.moveProgress < 1) {
         const segLen = Math.max(0.25, dist3(liz.moveStartPos, liz.moveEndPos));
-        const speed = 1.65 + liz.aggression * 1.35; // 1.9 .. 3.0 m/s frantic gecko scramble!
+        const speed = 1.65 + liz.aggression * 1.35 - gentle * WARM_UP.speed; // up to 3.0 m/s frantic gecko scramble!
         liz.moveSpeed = speed;
         liz.moveProgress = Math.min(1, liz.moveProgress + (speed * dt) / segLen);
         const s = liz.moveProgress;
@@ -446,8 +482,8 @@ export class FlyVsLizardSim {
       liz.stateTimer -= dt;
       liz.aimLockProgress = clamp(1 - liz.stateTimer / Math.max(0.1, aimDuration), 0, 1);
 
-      // Update predicted intercept target up until the last 0.16s (so last-second jukes/dashes dodge cleanly!)
-      if (liz.stateTimer > 0.16) {
+      // Update predicted intercept target until he commits (so last-second jukes/dashes dodge cleanly!)
+      if (liz.stateTimer > commitTime) {
         const lead = 0.08;
         liz.tongueTarget = [
           fly.position[0] + fly.velocity[0] * lead,
@@ -472,15 +508,18 @@ export class FlyVsLizardSim {
         // Clamp tongue max length cleanly
         const mNow = computeMouthPos(liz.position, liz.yaw);
         liz.mouthPos = mNow;
-        const dx = liz.tongueTarget[0] - mNow[0];
+        let dx = liz.tongueTarget[0] - mNow[0];
         const dy = liz.tongueTarget[1] - mNow[1];
-        const dz = liz.tongueTarget[2] - mNow[2];
-        const d = Math.hypot(dx, dy, dz) || 1;
-        const maxReach = strikeRange + 0.35;
-        if (d > maxReach) {
-          const s = maxReach / d;
-          liz.tongueTarget = [mNow[0] + dx * s, mNow[1] + dy * s, mNow[2] + dz * s];
+        let dz = liz.tongueTarget[2] - mNow[2];
+        if (this.warningShots > 0) {
+          // Whip past on the side the fly is not heading to, wide enough that nobody mistakes it for a hit.
+          const side = fly.velocity[0] * dz - fly.velocity[2] * dx > 0 ? -1 : 1;
+          const flat = Math.hypot(dx, dz) || 1;
+          [dx, dz] = [dx + (side * dz * 0.6) / flat, dz - (side * dx * 0.6) / flat];
         }
+        const maxReach = strikeRange + 0.35;
+        const s = Math.min(1, maxReach / (Math.hypot(dx, dy, dz) || 1));
+        liz.tongueTarget = [mNow[0] + dx * s, mNow[1] + dy * s, mNow[2] + dz * s];
         liz.aiState = 'TONGUE_EXTEND';
         liz.stateTimer = 0.13; // 130ms lightning-fast whip!
         liz.tongueExtension = 0;
@@ -501,7 +540,7 @@ export class FlyVsLizardSim {
       const hitDist = pointToSegmentDist(fly.position, mouth, liz.tongueTip);
       const tipDist = dist3(fly.position, liz.tongueTip);
 
-      if (!isInvulnDash && (tipDist <= 0.19 || hitDist <= 0.13)) {
+      if (!isInvulnDash && this.warningShots === 0 && (tipDist <= 0.19 || hitDist <= 0.13)) {
         // CAUGHT BY THE LIZARD!
         this.fly.caught = true;
         liz.flyStuckToTongue = true;
@@ -517,10 +556,16 @@ export class FlyVsLizardSim {
         return;
       }
 
-      if (liz.stateTimer <= 0) {
+      if (liz.stateTimer <= 0 && this.warningShots > 0) {
+        this.warningShots -= 1;
+        events.push({ type: 'warning_shot', position: [...fly.position] });
+        liz.aiState = 'TONGUE_RETRACT';
+        liz.stateTimer = 0.26;
+      } else if (liz.stateTimer <= 0) {
         // Missed! Check for thrilling CLOSE CALL / DASH DODGE bonus!
         const minMissDist = Math.min(tipDist, hitDist);
-        const recentlyDashed = fly.dashTimer > 0 || fly.dashCooldown > 0.05;
+        // A longer warning leaves room to dash earlier, and that dodge counts too.
+        const recentlyDashed = this.sinceDash < FLY_DASH_COOLDOWN - 0.05 + gentle * WARM_UP.commit;
         if (!liz.closeCallAwarded && (minMissDist <= 0.78 || (recentlyDashed && minMissDist <= 2.1))) {
           liz.closeCallAwarded = true;
           this.stats.closeCalls += 1;
@@ -552,7 +597,7 @@ export class FlyVsLizardSim {
         liz.tongueExtension = 0;
         liz.aimLockProgress = 0;
         liz.aiState = 'COOLDOWN';
-        liz.stateTimer = 1.15 - liz.aggression * 0.35;
+        liz.stateTimer = 1.15 - liz.aggression * 0.35 + gentle * WARM_UP.rest;
       }
     } else if (liz.aiState === 'COOLDOWN') {
       liz.aimLockProgress = 0;

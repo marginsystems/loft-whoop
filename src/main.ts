@@ -12,9 +12,11 @@ import { FlyVisualRig } from './render/fly-rig.ts';
 import { LizardVisualRig } from './render/lizard-rig.ts';
 import { LoftInteractablesVisuals } from './render/loft-interactables.ts';
 import { FlyInputController } from './game/fly-input.ts';
+import { installTouchControls } from './game/touch-controls.ts';
+import { setLabel } from './ui/label.ts';
 import { FlyAudioEngine } from './audio/fly-audio.ts';
 import { pointToOBB, type RoomShell } from './sim/collision.ts';
-import { getFlyAimDirection } from './sim/fly-physics.ts';
+import { FLY_DASH_COST, getFlyAimDirection } from './sim/fly-physics.ts';
 import { ESCAPE_WINDOW_POS, FlyVsLizardSim } from './sim/lizard-ai.ts';
 
 declare global {
@@ -28,6 +30,11 @@ declare global {
 
 const STORAGE_BEST_ESCAPE_MS = 'buzz_out_best_escape_ms_v1';
 const STORAGE_BEST_ENDLESS = 'buzz_out_best_endless_v1';
+/** Set once this player has dodged a strike with a dash. */
+const STORAGE_HAS_DODGED = 'buzz_out_has_dodged_v1';
+
+/** Size of models/loft.glb, for hosts that do not send it. */
+const LOFT_BYTES = 9_543_112;
 
 function formatTime(sec: number): string {
   const s = Math.max(0, sec);
@@ -138,6 +145,13 @@ async function boot(): Promise<void> {
   const mouseLockHint = document.getElementById('mouse-lock-hint')!;
   const hudControlsStrip = document.getElementById('hud-controls-strip')!;
 
+  const hudThreatText = document.getElementById('hud-threat-text')!;
+  const hudCalloutText = document.getElementById('hud-callout-text')!;
+  const touchControls = document.getElementById('touch-controls')!;
+  const touchDash = document.getElementById('touch-dash')!;
+  const touchDashFill = document.getElementById('touch-dash-fill')!;
+  const playLabel = document.getElementById('play-label')!;
+
   const btnHudCam = document.getElementById('btn-hud-cam')!;
   const btnHudMute = document.getElementById('btn-hud-mute')!;
   const btnHudPause = document.getElementById('btn-hud-pause')!;
@@ -163,8 +177,29 @@ async function boot(): Promise<void> {
   const modalMenuBtn = document.getElementById('modal-menu-btn')!;
 
   const setProgress = (pct: number, label?: string) => {
-    loadFill.style.width = `${Math.min(100, Math.max(6, pct))}%`;
-    if (label) playBtn.textContent = label;
+    loadFill.style.transform = `scaleX(${Math.min(100, Math.max(6, pct)) / 100})`;
+    if (label) setLabel(playLabel, label);
+  };
+
+  // Phones and tablets get thumb controls and hints for thumbs. Any other screen switches at its first touch,
+  // and back when the mouse or a flight key is used.
+  const touchDevice = window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+  let touch = touchDevice;
+  const useTouch = (on: boolean) => {
+    touch = on;
+    document.body.classList.toggle('touch', on);
+  };
+  useTouch(touch);
+
+  // Phones draw at 1.5 pixels per point at most: they have the least graphics memory and the smallest screens.
+  const pixelRatio = () => Math.min(window.devicePixelRatio || 1, touchDevice ? 1.5 : 2);
+
+  /** A tall, narrow screen sees too little to either side, so it gets a wider view. */
+  const fitFov = (fov: number): number => {
+    const aspect = window.innerWidth / window.innerHeight;
+    if (aspect >= 1) return fov;
+    const half = Math.tan(THREE.MathUtils.degToRad(25)) / aspect;
+    return Math.max(fov, Math.min(84, THREE.MathUtils.radToDeg(Math.atan(half)) * 2) + (fov - 65));
   };
 
   // 1. Clean WebGL2 Renderer (AgX tone mapping in SunlitCinemaPass, ZERO barrel warp!)
@@ -174,7 +209,7 @@ async function boot(): Promise<void> {
     powerPreference: 'high-performance',
     stencil: false,
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(pixelRatio());
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NoToneMapping;
@@ -210,16 +245,20 @@ async function boot(): Promise<void> {
   const lizardRig = new LizardVisualRig();
   const audio = new FlyAudioEngine();
 
+  // The lighting and the room arrive side by side, so both add to one bar that only moves forward.
+  let lightPart = 0;
+  let roomPart = 0;
+  const showDownload = (label: string) => setProgress(22 + lightPart * 24 + roomPart * 42, label);
   setProgress(22, 'STREAMING CREATURES & AUDIO...');
   const [envTexRaw, lightmaps, loftGltf] = await Promise.all([
     hdrLoader.loadAsync('./hdr/env_loft.hdr'),
     loadCyclesLightMaps(manifest, renderer.capabilities.getMaxAnisotropy(), (done, total) => {
-      setProgress(24 + (done / total) * 24, `LOADING SUNLIT LIGHTING (${done}/${total})...`);
+      lightPart = done / total;
+      showDownload('LOADING SUNLIT LIGHTING...');
     }),
     gltfLoader.loadAsync('./models/loft.glb', (evt) => {
-      if (evt.total > 0) {
-        setProgress(50 + (evt.loaded / evt.total) * 35, 'BUILDING DESIGNER LOFT...');
-      }
+      roomPart = Math.min(1, evt.loaded / (evt.total || LOFT_BYTES));
+      showDownload('BUILDING DESIGNER LOFT...');
     }),
     flyRig.load(gltfLoader),
     lizardRig.load(gltfLoader),
@@ -282,7 +321,7 @@ async function boot(): Promise<void> {
 
   scene.add(new THREE.HemisphereLight(0xfff1dc, 0x7d6348, 0.30));
 
-  const atmosphere = createLoftAtmosphere(manifest);
+  const atmosphere = createLoftAtmosphere(manifest, renderer.getPixelRatio());
   scene.add(atmosphere.group);
 
   const interactables = new LoftInteractablesVisuals();
@@ -315,6 +354,30 @@ async function boot(): Promise<void> {
   const post = createCinemaPostPipeline(renderer, scene, camera);
   const input = new FlyInputController(canvas);
 
+  // Draw everything once behind the loading screen, also what is hidden or out of view. The first seconds of a
+  // flight then never wait for a material or a picture.
+  setProgress(96, 'WARMING UP...');
+  await new Promise((done) => setTimeout(done, 40));
+  const shown: Array<[THREE.Object3D, boolean, boolean]> = [];
+  scene.traverse((o) => {
+    if (o.visible && !o.frustumCulled) return;
+    shown.push([o, o.visible, o.frustumCulled]);
+    o.visible = true;
+    o.frustumCulled = false;
+  });
+  post.render({ time: 0, dt: 0.016, dashAmount: 0, danger: 0, targetExposure: 1.18 });
+  for (const [o, visible, culled] of shown) {
+    o.visible = visible;
+    o.frustumCulled = culled;
+  }
+
+  installTouchControls({
+    fly: (strafe, forward) => input.setStick(strafe, forward),
+    look: (dx, dy) => input.addTouchLook(dx, dy),
+    dash: () => input.queueDash(),
+    wake: () => audio.resume(),
+  });
+
   // Application State
   let selectedMode: GameMode = 'escape';
   let screenState: 'title' | 'playing' | 'paused' | 'caught' | 'escaped' = 'title';
@@ -330,20 +393,21 @@ async function boot(): Promise<void> {
   const updateTitleBestBadge = () => {
     if (selectedMode === 'escape') {
       const bestMs = loadNumber(STORAGE_BEST_ESCAPE_MS);
-      titleBestTag.textContent = bestMs ? `BEST ESCAPE: ${formatTime(bestMs / 1000)}` : 'ESCAPE PAR: 00:38.0';
+      setLabel(titleBestTag, bestMs ? `BEST ESCAPE: ${formatTime(bestMs / 1000)}` : 'ESCAPE PAR: 00:38.0');
     } else {
       const bestPts = loadNumber(STORAGE_BEST_ENDLESS);
-      titleBestTag.textContent = bestPts ? `BEST SCORE: ${bestPts.toLocaleString()} PTS` : 'ENDLESS HIGH SCORE';
+      setLabel(titleBestTag, bestPts ? `BEST SCORE: ${bestPts.toLocaleString()} PTS` : 'ENDLESS HIGH SCORE');
     }
   };
 
   const syncLabels = () => {
     const camLabel = cameraView === 'third-person' ? '3RD PERSON' : '1ST PERSON';
-    btnHudCam.textContent = `[V] ${camLabel}`;
-    modalCamBtn.textContent = `CAMERA: ${camLabel}`;
+    const inside = (button: Element) => button.querySelector('span')!;
+    setLabel(inside(btnHudCam), camLabel);
+    setLabel(inside(modalCamBtn), `CAMERA: ${camLabel}`);
     const muted = audio.isMuted();
-    btnHudMute.textContent = muted ? '[M] MUTED' : '[M] AUDIO';
-    modalMuteBtn.textContent = muted ? 'AUDIO: MUTED' : 'AUDIO: ON';
+    setLabel(inside(btnHudMute), muted ? 'MUTED' : 'AUDIO');
+    setLabel(inside(modalMuteBtn), muted ? 'AUDIO: MUTED' : 'AUDIO: ON');
     document.querySelectorAll<HTMLButtonElement>('.mode-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.mode === selectedMode);
     });
@@ -366,7 +430,9 @@ async function boot(): Promise<void> {
     if (kind === 'paused') {
       modalBadge.textContent = 'PAUSED';
       modalTitle.textContent = 'FLIGHT PAUSED';
-      modalSubtitle.textContent = 'Move your mouse smoothly to steer; Shift or Right-Click triggers Buzz-Dash.';
+      modalSubtitle.textContent = touch
+        ? 'Left thumb flies, right thumb turns. Dash gets you past his tongue.'
+        : 'The mouse turns, W A S D flies. Shift or right-click is the Buzz-Dash.';
       modalStats.classList.add('hidden');
       modalPrimaryBtn.textContent = 'RESUME';
     } else if (kind === 'caught') {
@@ -375,8 +441,8 @@ async function boot(): Promise<void> {
       modalTitle.textContent = 'SNATCHED BY REX!';
       modalSubtitle.textContent =
         sim.stats.windowUnlocked
-          ? 'So close to the sunlit window! Watch Rex’s glowing orange throat and tap Shift right before he snaps.'
-          : 'When Rex crouches and his orange throat inflates, dodge sideways or tap Shift (Buzz-Dash)!';
+          ? `So close to the window! When his throat glows orange, ${touch ? 'tap Dash' : 'press Shift'} right before he snaps.`
+          : `When Rex crouches and his throat glows orange, ${touch ? 'tap Dash' : 'press Shift'} to burst past his tongue!`;
       modalStats.classList.remove('hidden');
       statTime.textContent = formatTime(sim.stats.elapsedSec);
       statScore.textContent = sim.stats.score.toLocaleString();
@@ -405,6 +471,8 @@ async function boot(): Promise<void> {
     selectedMode = mode;
     qaCameraOverride = null;
     sim.reset(mode);
+    sim.waiting = true;
+    sim.warningShots = loadNumber(STORAGE_HAS_DODGED) ? 0 : 1;
     interactables.syncSnacks(sim.snacks);
     flyRig.resetTrail(sim.fly.position);
     input.clearAccumulators();
@@ -420,14 +488,18 @@ async function boot(): Promise<void> {
     reticle.classList.remove('hidden');
     hudControlsStrip.classList.remove('hidden');
     syncLabels();
-    showCallout(mode === 'escape' ? 'EAT 6 SNACKS — DODGE REX!' : 'ENDLESS SWARM — DON’T GET EATEN!', false, 2.5);
+    // Stays up until the first move, which starts the clock and Rex.
+    showCallout(touch ? 'LEFT THUMB FLIES, RIGHT THUMB TURNS' : 'HOLD W TO FLY. REX WAITS FOR YOU', false, Infinity);
+    lockMouse();
+  };
 
+  /** Dragging and Q/E keep working where the browser refuses. */
+  const lockMouse = () => {
+    if (touch) return;
     try {
-      Promise.resolve(canvas.requestPointerLock?.()).catch(() => {
-        // Fallback drag + Q/E remains active
-      });
+      Promise.resolve(canvas.requestPointerLock?.()).catch(() => {});
     } catch {
-      // Fallback drag + Q/E remains active
+      // Same as a refusal
     }
   };
 
@@ -455,15 +527,22 @@ async function boot(): Promise<void> {
       reticle.classList.remove('hidden');
       audio.setActive(true);
       input.clearAccumulators();
-      try {
-        Promise.resolve(canvas.requestPointerLock?.()).catch(() => {
-          // Ignore
-        });
-      } catch {
-        // Ignore
-      }
+      lockMouse();
     }
   };
+
+  // Leaving the game pauses it: another tab, a locked phone, or Esc, which browsers keep for freeing the mouse.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && screenState === 'playing') togglePause();
+  });
+  let mouseWasLocked = false;
+  document.addEventListener('pointerlockchange', () => {
+    const locked = document.pointerLockElement === canvas;
+    if (mouseWasLocked && !locked && !touch && screenState === 'playing') togglePause();
+    mouseWasLocked = locked;
+  });
+
+  window.addEventListener('pointerdown', (e) => useTouch(e.pointerType === 'touch'), true);
 
   // Wire Buttons
   document.querySelectorAll<HTMLButtonElement>('.mode-btn').forEach((btn) => {
@@ -500,19 +579,14 @@ async function boot(): Promise<void> {
 
   canvas.addEventListener('click', () => {
     if (screenState === 'playing' && !input.isPointerLocked()) {
-      try {
-        Promise.resolve(canvas.requestPointerLock?.()).catch(() => {
-          // Ignore
-        });
-      } catch {
-        // Ignore
-      }
+      lockMouse();
       audio.resume();
     }
   });
 
   window.addEventListener('keydown', (e) => {
     if (e.repeat) return;
+    if (touch && /^(Key[WASDQE]|Arrow|Space|Shift)/.test(e.code)) useTouch(false);
     if (screenState === 'title') {
       if ((e.code === 'Enter' || e.code === 'Space') && !playBtn.disabled) {
         e.preventDefault();
@@ -538,12 +612,13 @@ async function boot(): Promise<void> {
   });
 
   window.addEventListener('resize', () => {
-    const pr = Math.min(window.devicePixelRatio || 1, 2);
+    const pr = pixelRatio();
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setPixelRatio(pr);
     renderer.setSize(window.innerWidth, window.innerHeight);
     post.setSize(window.innerWidth, window.innerHeight, pr);
+    waypointName = ''; // Its size may have changed with the layout.
   });
 
   // Event Dispatcher -> ElevenLabs Audio, Particles, Callouts & OWA Leaderboard
@@ -592,7 +667,12 @@ async function boot(): Promise<void> {
           audio.playTongueSnap(r.pan, r.dist);
           break;
         }
+        case 'warning_shot':
+          audio.playCloseCall();
+          showCallout(`HE MISSED! ${touch ? 'TAP DASH' : 'PRESS SHIFT'} WHEN HE CROUCHES`, true, 3.2);
+          break;
         case 'close_call':
+          if (ev.label === 'DASH DODGE!') saveNumber(STORAGE_HAS_DODGED, 1);
           audio.playCloseCall();
           interactables.triggerBurst(sim.fly.position, 0x7effc6);
           showCallout(`${ev.label ?? 'CLOSE CALL!'} +${ev.points ?? 150}`, true, 1.6);
@@ -600,7 +680,7 @@ async function boot(): Promise<void> {
         case 'window_unlocked':
           audio.playWindowUnlock();
           interactables.triggerBurst(ESCAPE_WINDOW_POS, 0x7effc6);
-          showCallout('ESCAPE WINDOW OPEN — FLY TO THE SUNLIGHT!', true, 3.2);
+          showCallout('WINDOW OPEN! FLY TO THE SUNLIGHT!', true, 3.2);
           break;
         case 'fly_caught':
           audio.playCaught();
@@ -630,6 +710,8 @@ async function boot(): Promise<void> {
 
   // Update clean diegetic HUD + screen-space waypoint pip
   const tmpProj = new THREE.Vector3();
+  let waypointName = '';
+  let waypointHalf = 60;
   const updateHud = () => {
     hudModeTag.textContent = sim.stats.mode === 'escape' ? 'ESCAPE RUN' : 'ENDLESS SWARM';
     hudSnacksLabel.textContent =
@@ -653,14 +735,14 @@ async function boot(): Promise<void> {
     }
 
     if (sim.stats.mode === 'escape' && sim.stats.windowUnlocked) {
-      hudObjective.textContent = 'WINDOW OPEN! Dash out into the sunlight!';
+      setLabel(hudObjective, 'WINDOW OPEN! Dash out into the sunlight!');
       hudObjective.classList.add('escape-ready');
     } else if (sim.stats.mode === 'escape') {
       const left = Math.max(0, sim.stats.snacksRequired - sim.stats.snacksEaten);
-      hudObjective.textContent = `Eat ${left} more sugar snack${left === 1 ? '' : 's'} to unlock the window!`;
+      setLabel(hudObjective, `Eat ${left} more sugar snack${left === 1 ? '' : 's'} to unlock the window!`);
       hudObjective.classList.remove('escape-ready');
     } else {
-      hudObjective.textContent = 'Dodge Rex’s sticky tongue for ×8 combo bonuses!';
+      setLabel(hudObjective, 'Dodge Rex’s sticky tongue for ×8 combo bonuses!');
       hudObjective.classList.remove('escape-ready');
     }
 
@@ -675,26 +757,34 @@ async function boot(): Promise<void> {
     hudThreat.classList.remove('safe', 'near', 'strike');
     if (isAiming) {
       hudThreat.classList.add('strike');
-      hudThreat.textContent = 'TONGUE LOCK — TAP SHIFT TO DODGE!';
+      setLabel(hudThreatText, touch ? 'TONGUE LOCK! TAP DASH!' : 'TONGUE LOCK! PRESS SHIFT!', 'strike');
+    } else if (sim.waiting) {
+      hudThreat.classList.add('safe');
+      setLabel(hudThreatText, 'REX IS WATCHING YOU', 'waiting');
     } else if (liz.distToFly < 3.4) {
       hudThreat.classList.add('near');
-      hudThreat.textContent = `REX CLOSING IN · ${liz.distToFly.toFixed(1)}M`;
+      setLabel(hudThreatText, `REX CLOSING IN · ${liz.distToFly.toFixed(1)}M`, 'near');
     } else {
       hudThreat.classList.add('safe');
-      hudThreat.textContent = `REX STALKING · ${liz.distToFly.toFixed(1)}M`;
+      setLabel(hudThreatText, `REX STALKING · ${liz.distToFly.toFixed(1)}M`, 'safe');
     }
 
     reticleWarnRing.classList.toggle('active', isAiming);
-    staminaFill.style.width = `${Math.round(sim.fly.stamina * 100)}%`;
+    staminaFill.style.transform = `scaleX(${sim.fly.stamina.toFixed(3)})`;
+    touchDashFill.style.transform = `scaleY(${sim.fly.stamina.toFixed(3)})`;
+    touchDash.classList.toggle('now', isAiming && sim.fly.stamina >= FLY_DASH_COST);
+    if (calloutUntil === Infinity && !sim.waiting) {
+      showCallout(sim.stats.mode === 'escape' ? 'EAT 6 SNACKS. DODGE REX!' : 'EAT ALL YOU CAN. DODGE REX!', false, 2.5);
+    }
 
     const calloutActive = elapsedClock < calloutUntil && calloutText.length > 0;
     hudCallout.classList.toggle('hidden', !calloutActive);
     if (calloutActive) {
-      hudCallout.textContent = calloutText;
+      setLabel(hudCalloutText, calloutText);
       hudCallout.classList.toggle('green', calloutGreen);
     }
 
-    mouseLockHint.classList.toggle('hidden', screenState !== 'playing' || input.isPointerLocked() || Boolean(qaCameraOverride));
+    mouseLockHint.classList.toggle('hidden', touch || sim.waiting || screenState !== 'playing' || input.isPointerLocked() || Boolean(qaCameraOverride));
 
     // Screen-space objective pip: points to Escape Window if unlocked, else nearest active Snack
     let targetPos: Vec3Tuple | null = null;
@@ -736,10 +826,20 @@ async function boot(): Promise<void> {
         sx = window.innerWidth - sx;
         sy = window.innerHeight - 64;
       }
-      const padX = 68;
-      const padY = 66;
+      if (waypointName !== targetName) {
+        waypointName = targetName;
+        waypointLabel.textContent = `${targetName} · 0.0M`;
+        waypointHalf = waypointPip.offsetWidth / 2;
+      }
+      // Whole on screen, below the readouts and above the thumbs.
+      const small = window.innerWidth <= 640 || window.innerHeight <= 480;
+      const padX = waypointHalf + 8;
       sx = Math.max(padX, Math.min(window.innerWidth - padX, sx));
-      sy = Math.max(padY, Math.min(window.innerHeight - padY, sy));
+      const short = window.innerHeight <= 300;
+      const byThumb = touch && (sx - waypointHalf < (short ? 106 : 126) || sx + waypointHalf > window.innerWidth - (short ? 90 : 108));
+      const top = short ? 113 : small ? 122 : sx < 300 + padX ? 156 : 66;
+      const bottom = window.innerHeight - (byThumb ? (short ? 112 : 150) : small ? 34 : 110);
+      sy = Math.max(top, Math.min(bottom, sy));
       waypointPip.style.left = `${sx.toFixed(1)}px`;
       waypointPip.style.top = `${sy.toFixed(1)}px`;
       waypointPip.classList.toggle('escape', isEscape);
@@ -802,6 +902,8 @@ async function boot(): Promise<void> {
         return;
       }
       startGame('escape');
+      sim.waiting = false;
+      calloutUntil = 0;
       hudControlsStrip.classList.add('hidden');
       mouseLockHint.classList.add('hidden');
 
@@ -875,7 +977,7 @@ async function boot(): Promise<void> {
         sim.lizard.mouthPos = [0.0 + Math.sin(sim.lizard.yaw) * 0.34, 0.64, 3.08 + Math.cos(sim.lizard.yaw) * 0.34];
         sim.lizard.tongueTarget = [-0.40, 1.80, 1.65];
         flyRig.resetTrail(sim.fly.position);
-        showCallout('ESCAPE WINDOW OPEN — FLY TO THE SUNLIGHT!', true, 10.0);
+        showCallout('WINDOW OPEN! FLY TO THE SUNLIGHT!', true, 10.0);
       } else if (preset === 'first_person') {
         cameraView = 'first-person';
         sim.fly.position = [0.32, 1.34, 2.15];
@@ -903,22 +1005,29 @@ async function boot(): Promise<void> {
   };
 
   // Ready!
+  setProgress(100);
   loadBar.classList.add('hidden');
   playBtn.disabled = false;
-  playBtn.textContent = 'BUZZ IN & ESCAPE';
+  setLabel(playLabel, 'BUZZ IN & ESCAPE');
   syncLabels();
 
   // ==================== MAIN 60FPS ANIMATION LOOP ====================
   let lastNow = performance.now();
   const safeCamVec = new THREE.Vector3();
   const lookTargetVec = new THREE.Vector3();
-  let smoothFov = 65;
+  let smoothFov = fitFov(65);
+  let flying = false;
 
   function tick(now: number): void {
     requestAnimationFrame(tick);
     const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
     lastNow = now;
     elapsedClock += dt;
+    if (flying !== (screenState === 'playing')) {
+      flying = !flying;
+      document.body.classList.toggle('flying', flying);
+      touchControls.inert = !flying;
+    }
 
     if (qaCameraOverride) {
       camera.fov = qaCameraOverride.fov ?? 60;
@@ -946,11 +1055,14 @@ async function boot(): Promise<void> {
       sim.lizard.tongueExtension = 0;
       sim.lizard.mouthPos = [1.48 + Math.sin(sim.lizard.yaw) * 0.34, 0.93, 1.08 + Math.cos(sim.lizard.yaw) * 0.34];
 
-      camera.fov = 54;
+      // On a tall screen the card covers the lower half, so Rex moves up and to the middle.
+      const tall = window.innerWidth < window.innerHeight;
+      camera.fov = tall ? 62 : 54;
       camera.updateProjectionMatrix();
       // Left side frames the BUZZ OUT title card cleanly; right side frames Rex + hovering fly + croissant + sunlit windows!
       camera.position.set(0.35 + Math.sin(t * 0.45) * 0.14, 1.50 + Math.cos(t * 0.55) * 0.05, 2.55);
-      camera.lookAt(1.05, 1.08, 1.15);
+      if (tall) camera.lookAt(1.42, 0.42, 1.1);
+      else camera.lookAt(1.05, 1.08, 1.15);
 
       flyRig.update(sim.fly, elapsedClock, true);
       lizardRig.update(sim.lizard, sim.fly.position, elapsedClock);
@@ -1004,7 +1116,7 @@ async function boot(): Promise<void> {
         camera.up.set(0, 1, 0);
         camera.lookAt(lookTargetVec);
 
-        const targetFov = sim.fly.dashTimer > 0 ? 71 : 65;
+        const targetFov = fitFov(sim.fly.dashTimer > 0 ? 71 : 65);
         smoothFov += (targetFov - smoothFov) * Math.min(1, dt * 10);
         if (Math.abs(camera.fov - smoothFov) > 0.05) {
           camera.fov = smoothFov;
@@ -1015,7 +1127,7 @@ async function boot(): Promise<void> {
         // Clean First-Person Fly Mode: strictly level horizon (roll = 0 ALWAYS!)
         camera.position.set(sim.fly.position[0], sim.fly.position[1], sim.fly.position[2]);
         camera.rotation.set(sim.fly.pitch, sim.fly.yaw, 0, 'YXZ');
-        const targetFov = sim.fly.dashTimer > 0 ? 74 : 68;
+        const targetFov = fitFov(sim.fly.dashTimer > 0 ? 74 : 68);
         smoothFov += (targetFov - smoothFov) * Math.min(1, dt * 10);
         if (Math.abs(camera.fov - smoothFov) > 0.05) {
           camera.fov = smoothFov;
@@ -1057,5 +1169,5 @@ async function boot(): Promise<void> {
 boot().catch((err) => {
   console.error('[BUZZ OUT] Boot failed:', err);
   const btn = document.getElementById('play-btn');
-  if (btn) btn.textContent = 'BOOT ERROR — CHECK CONSOLE';
+  if (btn) btn.textContent = 'COULD NOT LOAD. PLEASE RELOAD THE PAGE';
 });

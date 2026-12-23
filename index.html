@@ -2,8 +2,8 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>BUZZ OUT — Fly vs. Lizard</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>BUZZ OUT: Fly vs. Lizard</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="./src/style.css" />
   </head>
@@ -11,19 +11,27 @@
     <canvas id="viewport"></canvas>
 
     <!-- Diegetic screen-space target pip (nearest Sugar Snack or Open Escape Window) -->
-    <div id="waypoint-pip" class="waypoint-pip hidden">
+    <div id="waypoint-pip" class="waypoint-pip fades hidden">
       <div class="waypoint-diamond"></div>
       <span id="waypoint-label" class="waypoint-label">SNACK · 3.2M</span>
     </div>
 
     <!-- Subtle reticle & predator lock-on warning ring -->
-    <div id="reticle" class="reticle hidden">
+    <div id="reticle" class="reticle fades hidden">
       <div class="reticle-dot"></div>
       <div id="reticle-warn-ring" class="reticle-warn-ring"></div>
     </div>
 
     <!-- Clean Unobtrusive Gameplay HUD -->
-    <div id="hud" class="hud hidden">
+    <!-- Thumb controls, shown on touch screens during a flight -->
+    <div id="touch-controls" inert>
+      <div id="touch-look"></div>
+      <div id="touch-fly"></div>
+      <div id="touch-stick"><i></i></div>
+      <button id="touch-dash" type="button"><i id="touch-dash-fill"></i><span>Dash</span></button>
+    </div>
+
+    <div id="hud" class="hud fades hidden">
       <!-- Top-left Objective Card (clears OWA top-left corner chip at top: 56px) -->
       <div class="hud-card hud-tl">
         <div class="hud-eyebrow" id="hud-mode-tag">ESCAPE RUN</div>
@@ -40,21 +48,24 @@
           <span id="hud-timer" class="hud-timer">00:00.0</span>
           <span class="hud-sep">·</span>
           <span id="hud-score" class="hud-score">0 PTS</span>
-          <span id="hud-combo" class="hud-combo hidden">×2</span>
+          <span id="hud-combo" class="hud-combo fades hidden">×2</span>
         </div>
-        <div id="hud-threat" class="hud-threat safe">REX: STALKING</div>
-        <div id="hud-callout" class="hud-callout hidden">CLOSE CALL +150!</div>
+        <div class="hud-threat safe" id="hud-threat"><span id="hud-threat-text">REX IS WATCHING</span></div>
+        <div id="hud-callout" class="hud-callout fades hidden"><span id="hud-callout-text"></span></div>
       </div>
 
       <!-- Top-right Utility Pills -->
       <div class="hud-tr">
-        <button id="btn-hud-cam" class="hud-pill" type="button">[V] 3RD PERSON</button>
-        <button id="btn-hud-mute" class="hud-pill" type="button">[M] AUDIO</button>
-        <button id="btn-hud-pause" class="hud-pill" type="button">[P] PAUSE</button>
+        <button id="btn-hud-cam" class="hud-pill" type="button"><b class="for-keys">[V]&nbsp;</b><span>3RD PERSON</span></button>
+        <button id="btn-hud-mute" class="hud-pill" type="button"><b class="for-keys">[M]&nbsp;</b><span>AUDIO</span></button>
+        <button id="btn-hud-pause" class="hud-pill" type="button" aria-label="Pause">
+          <b class="for-keys">[P]&nbsp;</b><span>PAUSE</span>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 4h3v12h-3zM11.5 4h3v12h-3z" fill="currentColor" /></svg>
+        </button>
       </div>
 
       <!-- Unlock Mouse Lock Reminder (hidden automatically once pointer lock is active) -->
-      <div id="mouse-lock-hint" class="mouse-lock-hint hidden">
+      <div id="mouse-lock-hint" class="mouse-lock-hint fades hidden">
         Click anywhere to lock mouse &amp; steer effortlessly (or drag / Q &amp; E)
       </div>
 
@@ -78,11 +89,11 @@
     </div>
 
     <!-- Title Overlay (Anchored cleanly to left so Rex & the hovering Fly shine in the sunlit loft!) -->
-    <div id="title-overlay" class="overlay title-layout">
+    <div id="title-overlay" class="overlay title-layout fades">
       <div class="title-panel">
         <div class="badge-row">
           <span class="badge-sun">SUNLIT LOFT SURVIVAL</span>
-          <span id="title-best-tag" class="badge-best">BEST ESCAPE: --</span>
+          <span class="badge-best"><span id="title-best-tag">BEST ESCAPE: --</span></span>
         </div>
         <h1 class="game-title">BUZZ OUT</h1>
         <p class="game-tagline">
@@ -102,21 +113,23 @@
         </div>
 
         <div class="controls-card">
-          <div><b>MOUSE</b> — Smooth 1:1 Turn &amp; Pitch (zero camera tilt)</div>
-          <div><b>W A S D</b> — Fly &amp; Strafe &nbsp;·&nbsp; <b>SPACE / C</b> — Climb / Dive</div>
-          <div><b>SHIFT / RIGHT-CLICK</b> — Buzz-Dash Dodge (invulnerable burst!)</div>
+          <div class="for-keys"><b>MOUSE</b> Turn and aim, always level</div>
+          <div class="for-keys"><b>W A S D</b> Fly and strafe &nbsp;·&nbsp; <b>SPACE / C</b> Climb / dive</div>
+          <div class="for-keys"><b>SHIFT / RIGHT-CLICK</b> Buzz-Dash: his tongue can't touch you</div>
+          <div class="for-touch"><b>LEFT THUMB</b> Fly &nbsp;·&nbsp; <b>RIGHT THUMB</b> Turn and aim</div>
+          <div class="for-touch"><b>DASH</b> A burst his tongue can't touch</div>
         </div>
 
-        <div id="load-bar" class="load-bar">
+        <div id="load-bar" class="load-bar fades">
           <div id="load-fill" class="load-fill"></div>
         </div>
 
-        <button id="play-btn" class="primary-btn" type="button" disabled>LOADING SUNLIT LOFT...</button>
+        <button id="play-btn" class="primary-btn" type="button" disabled><span id="play-label">LOADING SUNLIT LOFT...</span></button>
       </div>
     </div>
 
     <!-- Pause / Caught / Escaped Modal -->
-    <div id="modal-overlay" class="overlay modal-layout hidden">
+    <div id="modal-overlay" class="overlay modal-layout fades hidden">
       <div class="modal-card">
         <div id="modal-badge" class="modal-badge">PAUSED</div>
         <h2 id="modal-title" class="modal-title">FLIGHT PAUSED</h2>
@@ -143,12 +156,12 @@
 
         <div class="modal-actions">
           <button id="modal-primary-btn" class="primary-btn" type="button">RESUME</button>
-          <button id="modal-retry-btn" class="secondary-btn" type="button">RESTART [R]</button>
+          <button id="modal-retry-btn" class="secondary-btn" type="button">RESTART<span class="for-keys"> [R]</span></button>
         </div>
 
         <div class="modal-toggles">
-          <button id="modal-cam-btn" class="mini-btn" type="button">CAMERA: 3RD PERSON</button>
-          <button id="modal-mute-btn" class="mini-btn" type="button">AUDIO: ON</button>
+          <button id="modal-cam-btn" class="mini-btn" type="button"><span>CAMERA: 3RD PERSON</span></button>
+          <button id="modal-mute-btn" class="mini-btn" type="button"><span>AUDIO: ON</span></button>
           <button id="modal-menu-btn" class="mini-btn" type="button">TITLE MENU</button>
         </div>
       </div>

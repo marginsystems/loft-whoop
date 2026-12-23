@@ -1,5 +1,8 @@
 import type { FlyInputSample } from '../types.ts';
 
+/** A finger turns the fly this many times further than a mouse moved over the same pixels. */
+const TOUCH_LOOK = 2.6;
+
 /**
  * Zero-Headache 1:1 Mouse + Keyboard + Gamepad Input Controller for BUZZ OUT.
  *
@@ -17,6 +20,8 @@ export class FlyInputController {
   private dragging = false;
   private lastDragX = 0;
   private lastDragY = 0;
+  private stickStrafe = 0;
+  private stickForward = 0;
   private readonly canvas: HTMLCanvasElement;
   private sensitivity = 0.0024;
 
@@ -107,7 +112,24 @@ export class FlyInputController {
     this.mouseDxAccum = 0;
     this.mouseDyAccum = 0;
     this.dashQueued = false;
+    this.setStick(0, 0);
   };
+
+  /** Where the left thumb pushes, each from -1 to 1. It stays until the next call. */
+  setStick(strafe: number, forward: number): void {
+    this.stickStrafe = strafe;
+    this.stickForward = forward;
+  }
+
+  /** The right thumb moved this many pixels. */
+  addTouchLook(dx: number, dy: number): void {
+    this.mouseDxAccum += dx * TOUCH_LOOK;
+    this.mouseDyAccum += dy * TOUCH_LOOK;
+  }
+
+  queueDash(): void {
+    this.dashQueued = true;
+  }
 
   isPointerLocked(): boolean {
     return this.pointerLocked;
@@ -149,6 +171,11 @@ export class FlyInputController {
     let vertical = 0;
     if (this.keys.has('Space')) vertical += 1;
     if (this.keys.has('KeyC') || this.keys.has('ControlLeft') || this.keys.has('ControlRight')) vertical -= 1;
+
+    if (this.stickForward !== 0 || this.stickStrafe !== 0) {
+      forward = this.stickForward;
+      strafe = this.stickStrafe;
+    }
 
     let dashPressed = this.dashQueued;
     this.dashQueued = false;

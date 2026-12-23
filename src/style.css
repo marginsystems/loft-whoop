@@ -1,4 +1,6 @@
 :root {
+  --spring: linear(0, .009, .035 2.1%, .141 4.4%, .723 12.9%, .938 16.7%, 1.077 20.5%, 1.149 24.3%, 1.163 27%, 1.154 29.9%, 1.051 39.6%, .991 45%, .974 53.8%, .997 69.8%, 1);
+  --soft: linear(0, .042 2.6%, .16 5.7%, .67 17%, .85 23.4%, .95 30.6%, .995 41%, 1.005 52%, 1);
   --ink: #1b1712;
   --cream: #fcf7eb;
   --amber: #f2a922;
@@ -6,7 +8,6 @@
   --emerald: #288a46;
   --crimson: #e03c26;
   --glass: rgba(20, 17, 14, 0.72);
-  --glass-border: rgba(255, 244, 218, 0.22);
 }
 
 * {
@@ -35,8 +36,42 @@ body {
   display: block;
 }
 
-.hidden {
+/* Parts swapped while nobody sees them disappear at once. Parts on screen fade, see .fades. */
+.hidden:not(.fades) {
   display: none !important;
+}
+
+.fades {
+  transition: opacity 0.22s ease, visibility 0s;
+}
+
+.fades.hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.22s ease, visibility 0s 0.22s;
+}
+
+.title-panel,
+.modal-card {
+  transition: transform 620ms var(--soft);
+}
+
+.title-layout.hidden .title-panel {
+  transform: translateY(28px);
+}
+
+.modal-layout.hidden .modal-card {
+  transform: translateY(22px) scale(0.97);
+}
+
+.for-touch,
+body.touch .for-keys {
+  display: none;
+}
+
+body.touch .for-touch {
+  display: revert;
 }
 
 /* =========================================================
@@ -59,7 +94,6 @@ body {
   width: 13px;
   height: 13px;
   background: #ffe156;
-  border: 2px solid #221808;
   transform: rotate(45deg);
   box-shadow: 0 0 12px rgba(255, 224, 86, 0.9);
 }
@@ -76,16 +110,14 @@ body {
   font-weight: 800;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  padding: 2px 7px;
-  border-radius: 999px;
+  padding: 3px 7px;
+  border-radius: 5px;
   background: rgba(18, 15, 12, 0.8);
-  border: 1px solid rgba(255, 225, 102, 0.55);
   color: #fff4c2;
   white-space: nowrap;
 }
 
 .waypoint-pip.escape .waypoint-label {
-  border-color: #67ffbd;
   color: #b8ffe0;
 }
 
@@ -119,7 +151,7 @@ body {
   box-shadow: 0 0 16px rgba(255, 68, 28, 0.85);
   opacity: 0;
   transform: scale(1.3);
-  transition: opacity 0.08s ease;
+  transition: opacity 0.14s ease, transform 0.2s ease;
 }
 
 .reticle-warn-ring.active {
@@ -149,7 +181,6 @@ body {
 .hud-card {
   background: var(--glass);
   backdrop-filter: blur(8px);
-  border: 1px solid var(--glass-border);
   border-radius: 12px;
   padding: 11px 14px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
@@ -194,13 +225,13 @@ body {
   width: 13px;
   height: 13px;
   border-radius: 50%;
-  border: 1.5px solid rgba(255, 232, 166, 0.55);
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 244, 218, 0.24);
+  transition: background 0.2s ease, box-shadow 0.2s ease, transform 520ms var(--spring);
 }
 
 .snack-pip.done {
   background: #ffd447;
-  border-color: #fff6c2;
+  transform: scale(1.12);
   box-shadow: 0 0 8px rgba(255, 212, 71, 0.85);
 }
 
@@ -208,6 +239,7 @@ body {
   margin-top: 6px;
   font-size: 12px;
   color: rgba(252, 244, 224, 0.88);
+  transition: color 0.2s ease;
 }
 
 .hud-objective.escape-ready {
@@ -230,9 +262,8 @@ body {
 .hud-timer-pill {
   background: var(--glass);
   backdrop-filter: blur(8px);
-  border: 1px solid var(--glass-border);
-  border-radius: 999px;
-  padding: 6px 16px;
+  border-radius: 8px;
+  padding: 7px 14px;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -254,8 +285,18 @@ body {
   color: #1c1208;
   font-size: 12px;
   font-weight: 900;
-  padding: 1px 7px;
-  border-radius: 999px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  max-width: 60px;
+  overflow: hidden;
+  transition: opacity 0.22s ease, max-width 0.3s ease, padding 0.3s ease, margin 0.3s ease, visibility 0s;
+}
+
+.hud-combo.hidden {
+  max-width: 0;
+  padding: 1px 0;
+  margin-left: -10px;
+  transition: opacity 0.22s ease, max-width 0.3s ease, padding 0.3s ease, margin 0.3s ease, visibility 0s 0.3s;
 }
 
 .hud-threat {
@@ -263,26 +304,25 @@ body {
   font-weight: 900;
   letter-spacing: 0.09em;
   text-transform: uppercase;
-  padding: 4px 12px;
-  border-radius: 999px;
-  border: 1px solid transparent;
+  padding: 5px 11px;
+  border-radius: 6px;
+  white-space: nowrap;
+  text-align: center;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .hud-threat.safe {
   background: rgba(26, 78, 44, 0.72);
-  border-color: rgba(120, 236, 152, 0.45);
   color: #c2ffd1;
 }
 
 .hud-threat.near {
   background: rgba(136, 78, 12, 0.82);
-  border-color: rgba(255, 198, 72, 0.65);
   color: #ffe8a8;
 }
 
 .hud-threat.strike {
   background: rgba(196, 30, 18, 0.92);
-  border-color: #ff9a7a;
   color: #ffffff;
   box-shadow: 0 0 18px rgba(255, 62, 28, 0.8);
   animation: threat-shake 0.16s infinite alternate;
@@ -301,13 +341,21 @@ body {
   margin-top: 4px;
   background: linear-gradient(90deg, #ffb72b, #ffe169);
   color: #211508;
-  padding: 5px 14px;
-  border-radius: 999px;
+  padding: 6px 13px;
+  border-radius: 7px;
+  white-space: nowrap;
+  text-align: center;
   font-size: 13px;
   font-weight: 900;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  transition: opacity 0.22s ease, transform 520ms var(--spring), visibility 0s;
+}
+
+.hud-callout.hidden {
+  transform: translateY(-8px) scale(0.94);
+  transition: opacity 0.22s ease, transform 0.22s ease, visibility 0s 0.22s;
 }
 
 .hud-callout.green {
@@ -325,17 +373,33 @@ body {
 }
 
 .hud-pill {
+  border: 0;
   font-family: inherit;
   background: var(--glass);
   backdrop-filter: blur(8px);
-  border: 1px solid var(--glass-border);
   color: var(--cream);
   border-radius: 8px;
   padding: 6px 10px;
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.06em;
+  white-space: nowrap;
   cursor: pointer;
+  transition: background 0.18s ease, transform 420ms var(--spring);
+}
+
+.hud-pill:active,
+.mini-btn:active,
+.secondary-btn:active,
+.mode-btn:active,
+.primary-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.hud-pill svg {
+  display: none;
+  width: 18px;
+  height: 18px;
 }
 
 .hud-pill:hover {
@@ -348,10 +412,9 @@ body {
   left: 50%;
   transform: translateX(-50%);
   background: rgba(20, 16, 12, 0.82);
-  border: 1px solid rgba(255, 224, 128, 0.45);
   color: #ffefc2;
-  padding: 5px 14px;
-  border-radius: 999px;
+  padding: 6px 13px;
+  border-radius: 7px;
   font-size: 12px;
   font-weight: 700;
 }
@@ -371,7 +434,6 @@ body {
 .stamina-wrap {
   background: var(--glass);
   backdrop-filter: blur(8px);
-  border: 1px solid var(--glass-border);
   border-radius: 10px;
   padding: 6px 12px;
   width: 260px;
@@ -390,7 +452,7 @@ body {
 .stamina-track {
   width: 100%;
   height: 8px;
-  border-radius: 999px;
+  border-radius: 4px;
   background: rgba(255, 255, 255, 0.14);
   overflow: hidden;
 }
@@ -398,9 +460,9 @@ body {
 .stamina-fill {
   height: 100%;
   width: 100%;
-  border-radius: 999px;
+  border-radius: 4px;
   background: linear-gradient(90deg, #ff9922, #ffe35c);
-  transition: width 0.06s linear;
+  transform-origin: left;
 }
 
 .hud-controls-strip {
@@ -444,8 +506,7 @@ body {
   width: 100%;
   background: rgba(252, 246, 232, 0.94);
   color: var(--ink);
-  border: 2px solid rgba(90, 62, 28, 0.45);
-  border-radius: 18px;
+  border-radius: 14px;
   padding: 24px 26px;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
 }
@@ -464,11 +525,12 @@ body {
   font-size: 10.5px;
   font-weight: 900;
   letter-spacing: 0.1em;
-  padding: 3px 9px;
-  border-radius: 999px;
+  padding: 4px 8px;
+  border-radius: 5px;
 }
 
 .badge-best {
+  white-space: nowrap;
   font-size: 11px;
   font-weight: 800;
   color: #7c5624;
@@ -501,14 +563,15 @@ body {
   text-align: left;
   font-family: inherit;
   background: rgba(54, 42, 24, 0.07);
-  border: 2px solid rgba(96, 72, 38, 0.35);
-  border-radius: 11px;
+  border: 0;
+  border-radius: 9px;
   padding: 10px 12px;
   color: #261d14;
   cursor: pointer;
   display: flex;
   flex-direction: column;
   gap: 3px;
+  transition: background 0.2s ease, color 0.2s ease, transform 420ms var(--spring);
 }
 
 .mode-btn strong {
@@ -523,14 +586,12 @@ body {
 
 .mode-btn.active {
   background: #203324;
-  border-color: #203324;
   color: #f6f2e2;
 }
 
 .controls-card {
   background: rgba(68, 52, 28, 0.08);
-  border: 1px dashed rgba(98, 74, 42, 0.45);
-  border-radius: 10px;
+  border-radius: 9px;
   padding: 9px 12px;
   font-size: 11.5px;
   line-height: 1.55;
@@ -542,25 +603,36 @@ body {
   width: 100%;
   height: 7px;
   background: rgba(40, 30, 18, 0.14);
-  border-radius: 999px;
+  border-radius: 4px;
   overflow: hidden;
   margin-bottom: 12px;
 }
 
+.load-bar.hidden {
+  height: 0;
+  margin-bottom: 0;
+}
+
+.load-bar.fades {
+  transition: opacity 0.22s ease, height 0.35s ease, margin 0.35s ease;
+}
+
 .load-fill {
-  width: 6%;
+  width: 100%;
   height: 100%;
   background: linear-gradient(90deg, #288a46, #f2a922);
-  transition: width 0.12s linear;
+  transform: scaleX(0.06);
+  transform-origin: left;
+  transition: transform 0.25s ease-out;
 }
 
 .primary-btn {
   width: 100%;
   font-family: inherit;
-  background: linear-gradient(180deg, #2b944b 0%, #1d7037 100%);
+  background: #23823f linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.1));
   color: #ffffff;
   border: none;
-  border-radius: 12px;
+  border-radius: 9px;
   padding: 13px 18px;
   font-size: 15px;
   font-weight: 900;
@@ -568,6 +640,7 @@ body {
   text-transform: uppercase;
   cursor: pointer;
   box-shadow: 0 6px 18px rgba(29, 112, 55, 0.35);
+  transition: background-color 0.25s ease, filter 0.18s ease, transform 420ms var(--spring);
 }
 
 .primary-btn:hover:not(:disabled) {
@@ -575,7 +648,7 @@ body {
 }
 
 .primary-btn:disabled {
-  background: #7c756b;
+  background-color: #7c756b;
   box-shadow: none;
   cursor: wait;
 }
@@ -593,7 +666,7 @@ body {
   width: 100%;
   background: rgba(252, 246, 232, 0.96);
   color: var(--ink);
-  border-radius: 18px;
+  border-radius: 14px;
   padding: 24px 26px;
   text-align: center;
   box-shadow: 0 24px 68px rgba(0, 0, 0, 0.65);
@@ -601,8 +674,8 @@ body {
 
 .modal-badge {
   display: inline-block;
-  padding: 3px 11px;
-  border-radius: 999px;
+  padding: 4px 9px;
+  border-radius: 5px;
   font-size: 11px;
   font-weight: 900;
   letter-spacing: 0.1em;
@@ -669,12 +742,13 @@ body {
 }
 
 .secondary-btn {
+  white-space: nowrap;
   font-family: inherit;
   flex: 1;
-  background: transparent;
+  background: rgba(54, 42, 24, 0.12);
   color: #241b12;
-  border: 2px solid #4d3b26;
-  border-radius: 12px;
+  border: 0;
+  border-radius: 9px;
   padding: 12px 14px;
   font-size: 13px;
   font-weight: 900;
@@ -692,11 +766,449 @@ body {
 .mini-btn {
   font-family: inherit;
   background: rgba(45, 34, 22, 0.09);
-  border: 1px solid rgba(82, 62, 36, 0.35);
+  border: 0;
   color: #302418;
-  border-radius: 8px;
+  border-radius: 7px;
   padding: 6px 10px;
   font-size: 11px;
   font-weight: 800;
   cursor: pointer;
+}
+
+/* =========================================================
+   THUMB CONTROLS. They sit under the readouts, which never catch a touch.
+   ========================================================= */
+#touch-controls {
+  position: fixed;
+  inset: 0;
+  z-index: 14;
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity 0.25s ease, visibility 0s 0.25s;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body.touch.flying #touch-controls {
+  visibility: visible;
+  opacity: 1;
+  transition: opacity 0.25s ease, visibility 0s;
+}
+
+body.touch #viewport,
+#touch-controls,
+#touch-controls * {
+  touch-action: none;
+}
+
+button {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+#touch-look {
+  position: absolute;
+  inset: 0;
+}
+
+#touch-fly {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 45%;
+  height: 70%;
+}
+
+#touch-stick {
+  position: absolute;
+  left: max(18px, env(safe-area-inset-left));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  width: 104px;
+  height: 104px;
+  border-radius: 50%;
+  background: rgba(20, 17, 14, 0.42);
+  pointer-events: none;
+  opacity: 0.75;
+  transition: transform 460ms var(--soft), opacity 0.2s ease;
+}
+
+#touch-stick.held {
+  opacity: 1;
+  transition: transform 90ms ease-out, opacity 0.12s ease;
+}
+
+#touch-stick i {
+  position: absolute;
+  inset: 31px;
+  border-radius: 50%;
+  background: rgba(252, 247, 235, 0.85);
+  transition: transform 460ms var(--spring);
+}
+
+#touch-stick.held i {
+  transition: none;
+}
+
+/* The dash button is its own charge meter. */
+#touch-dash {
+  position: absolute;
+  right: max(18px, env(safe-area-inset-right));
+  bottom: max(20px, env(safe-area-inset-bottom));
+  width: 84px;
+  height: 84px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 14px;
+  background: rgba(20, 17, 14, 0.62);
+  color: #fcf7eb;
+  font: 800 14px/1 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  transition: transform 420ms var(--spring), background 0.16s ease;
+}
+
+#touch-dash i {
+  position: absolute;
+  inset: 0;
+  background: #b5701a;
+  transform-origin: bottom;
+  transition: background 0.16s ease;
+}
+
+#touch-dash span {
+  position: relative;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+}
+
+#touch-dash.now {
+  transform: scale(1.08);
+}
+
+#touch-dash.now i {
+  background: #d8301c;
+}
+
+#touch-dash.held {
+  transform: scale(0.93);
+}
+
+body.touch .hud-bc {
+  display: none;
+}
+
+/* =========================================================
+   SMALL SCREENS: one row of readouts beside the arcade's corner button
+   ========================================================= */
+@media (max-width: 640px), (max-height: 480px) {
+  .hud-tl {
+    top: max(8px, env(safe-area-inset-top));
+    left: calc(52px + env(safe-area-inset-left));
+    min-width: 0;
+    height: 32px;
+    padding: 0 9px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+  }
+
+  .hud-eyebrow,
+  .hud-objective,
+  .hud-snacks-row:has(.snack-pip) .hud-snacks-label,
+  #btn-hud-cam,
+  #btn-hud-mute,
+  .hud-controls-strip,
+  .hud-combo,
+  .hud-pill span,
+  .hud-pill b {
+    display: none;
+  }
+
+  .hud-snacks-label {
+    font-size: 12px;
+  }
+
+  .snack-pip {
+    width: 10px;
+    height: 10px;
+  }
+
+  .hud-pips {
+    gap: 4px;
+  }
+
+  .hud-tc {
+    top: calc(max(8px, env(safe-area-inset-top)) + 40px);
+    left: 0;
+    right: 0;
+    transform: none;
+    gap: 5px;
+  }
+
+  .hud-timer-pill {
+    position: absolute;
+    top: -40px;
+    right: calc(60px + env(safe-area-inset-right));
+    height: 32px;
+    padding: 0 10px;
+    gap: 6px;
+    font-size: 12px;
+  }
+
+  .hud-tr {
+    top: max(8px, env(safe-area-inset-top));
+    right: max(8px, env(safe-area-inset-right));
+  }
+
+  #btn-hud-pause {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 32px;
+    padding: 0;
+  }
+
+  /* A thumb needs more room than the button shows. */
+  #btn-hud-pause::after {
+    content: '';
+    position: absolute;
+    inset: -8px -8px -10px;
+  }
+
+  .hud-pill svg {
+    display: block;
+  }
+
+  .hud-threat {
+    font-size: 10.5px;
+    padding: 4px 9px;
+    letter-spacing: 0.06em;
+  }
+
+  .hud-callout {
+    margin-top: 0;
+    font-size: 11.5px;
+    padding: 5px 10px;
+    letter-spacing: 0.03em;
+  }
+
+  .mouse-lock-hint {
+    bottom: 66px;
+    width: max-content;
+    max-width: calc(100vw - 24px);
+    text-align: center;
+  }
+
+  .overlay.title-layout {
+    padding: 12px max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  }
+
+  .title-panel {
+    padding: 16px;
+  }
+
+  .game-title {
+    font-size: 36px;
+    margin-bottom: 6px;
+  }
+
+  .game-tagline {
+    font-size: 13px;
+    line-height: 1.4;
+    margin-bottom: 12px;
+  }
+
+  .mode-row {
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+
+  .controls-card {
+    margin-bottom: 10px;
+  }
+
+  .load-bar {
+    height: 5px;
+    margin-bottom: 10px;
+  }
+
+  .overlay.modal-layout {
+    padding: 12px;
+  }
+
+  .modal-card {
+    padding: 16px;
+  }
+
+  .modal-title {
+    font-size: 24px;
+    margin-bottom: 4px;
+  }
+
+  .modal-subtitle {
+    font-size: 12.5px;
+    margin-bottom: 12px;
+  }
+
+  .modal-stats {
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+
+  .stat-box {
+    padding: 7px 4px;
+  }
+
+  .stat-k {
+    font-size: 8.5px;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+  }
+
+  .stat-v {
+    font-size: 14px;
+  }
+
+  .modal-toggles .mini-btn {
+    min-height: 36px;
+  }
+}
+
+/* The short box phones get on a game page, and phones held sideways. */
+@media (max-height: 480px) {
+  .badge-row,
+  .mode-btn span,
+  .modal-badge {
+    display: none;
+  }
+
+  .title-panel {
+    max-width: 380px;
+    padding: 12px;
+  }
+
+  .game-title {
+    font-size: 24px;
+    margin: 0 0 4px 34px;
+  }
+
+  .game-tagline {
+    font-size: 11.5px;
+    line-height: 1.35;
+    margin-bottom: 8px;
+  }
+
+  .mode-btn {
+    align-items: center;
+    padding: 9px 8px;
+  }
+
+  .mode-btn strong {
+    font-size: 11.5px;
+  }
+
+  .controls-card {
+    padding: 6px 9px;
+    font-size: 11px;
+    line-height: 1.4;
+    margin-bottom: 8px;
+  }
+
+  .load-bar {
+    height: 4px;
+    margin-bottom: 6px;
+  }
+
+  .primary-btn,
+  .secondary-btn {
+    padding: 11px 12px;
+    font-size: 13px;
+  }
+}
+
+@media (max-height: 300px) {
+  .overlay.title-layout,
+  .overlay.modal-layout {
+    padding: 6px;
+  }
+
+  .title-panel {
+    padding: 8px 12px 10px;
+  }
+
+  /* No room for the story and the controls. The controls win. */
+  .game-tagline {
+    display: none;
+  }
+
+  .modal-card {
+    padding: 10px 12px;
+  }
+
+  .modal-title {
+    font-size: 18px;
+    margin-bottom: 2px;
+  }
+
+  .modal-subtitle {
+    font-size: 11.5px;
+    line-height: 1.3;
+    margin-bottom: 7px;
+  }
+
+  .modal-stats,
+  .modal-actions {
+    margin-bottom: 7px;
+  }
+
+  .stat-box {
+    padding: 4px;
+    gap: 0;
+  }
+
+  .waypoint-pip {
+    flex-direction: row;
+    gap: 6px;
+  }
+
+  .waypoint-diamond {
+    flex: none;
+    width: 9px;
+    height: 9px;
+  }
+
+  .waypoint-label {
+    font-size: 9.5px;
+    padding: 2px 5px;
+  }
+
+  #touch-stick {
+    width: 88px;
+    height: 88px;
+    left: max(14px, env(safe-area-inset-left));
+    bottom: max(12px, env(safe-area-inset-bottom));
+  }
+
+  #touch-stick i {
+    inset: 26px;
+  }
+
+  #touch-dash {
+    width: 72px;
+    height: 64px;
+    right: max(12px, env(safe-area-inset-right));
+    bottom: max(12px, env(safe-area-inset-bottom));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .title-panel,
+  .modal-card,
+  .hud-callout,
+  #touch-dash {
+    transition-duration: 0.01s;
+  }
+
+  .hud-threat.strike,
+  .reticle-warn-ring.active {
+    animation: none;
+  }
 }

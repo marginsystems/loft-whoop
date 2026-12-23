@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { FlyInputSample, LoftManifest } from '../src/types.ts';
 import { createInitialFlyState, FLY_MAX_PITCH, stepFlyPhysics } from '../src/sim/fly-physics.ts';
-import { ESCAPE_WINDOW_POS, FlyVsLizardSim, LOFT_PERCHES, SNACKS_REQUIRED_FOR_ESCAPE } from '../src/sim/lizard-ai.ts';
+import { ESCAPE_WINDOW_POS, FlyVsLizardSim, LOFT_PERCHES, SNACKS_REQUIRED_FOR_ESCAPE, WARM_UP } from '../src/sim/lizard-ai.ts';
+import { stickPush } from '../src/game/touch-controls.ts';
 
 const manifest = JSON.parse(
   fs.readFileSync(path.resolve('public/loft_manifest.json'), 'utf8'),
@@ -157,4 +158,95 @@ test('Eating 6 Sugar Snacks unlocks the Sunlit Escape Window and flying through 
   assert.equal(sim.stats.outcome, 'escaped');
   assert.ok(winEvs.some((e) => e.type === 'fly_escaped'));
   assert.notEqual(sim.stats.medal, 'NONE');
+});
+
+const newSim = () => {
+  const sim = new FlyVsLizardSim(shell, manifest.colliders, 'escape');
+  sim.reset('escape');
+  sim.waiting = true;
+  return sim;
+};
+
+test('The clock and Rex wait for the first move, and looking around is not a move', () => {
+  const sim = newSim();
+  const rexAt = [...sim.lizard.position];
+  for (let i = 0; i < 60 * 60; i++) sim.step(1 / 60, { ...ZERO_INPUT, yawDelta: 0.01 });
+  assert.equal(sim.stats.outcome, 'playing');
+  assert.equal(sim.stats.elapsedSec, 0);
+  assert.deepEqual(sim.lizard.position, rexAt);
+  assert.notEqual(sim.fly.yaw, -1.25, 'The player can look around while Rex waits');
+
+  sim.step(1 / 60, { ...ZERO_INPUT, forward: 1 });
+  assert.equal(sim.waiting, false);
+  assert.ok(sim.stats.elapsedSec > 0);
+});
+
+/** How long Rex crouches before he strikes a fly in front of him. */
+const crouchTime = (snacksEaten: number): number => {
+  const sim = new FlyVsLizardSim(shell, manifest.colliders, 'escape');
+  sim.stats.snacksEaten = snacksEaten;
+  sim.lizard.stateTimer = 0;
+  sim.fly.position = [0.25, 1.35, 0.65];
+  let hiss = 0;
+  for (let i = 0; i < 240 * 3; i++) {
+    for (const e of sim.step(1 / 240, ZERO_INPUT)) {
+      if (e.type === 'lizard_hiss') hiss = i;
+      if (e.type === 'tongue_snap') return (i - hiss) / 240;
+    }
+  }
+  return Infinity;
+};
+
+test('Rex gives new players more warning, and is back to full speed at the third snack', () => {
+  const first = crouchTime(0);
+  const third = crouchTime(WARM_UP.snacks);
+  assert.ok(Number.isFinite(first), 'Rex strikes in the end');
+  assert.ok(first > third + 0.4, `First warning ${first}, third ${third}`);
+  // The aggression three snacks give takes 0.18 s times itself off a 0.72 s crouch, as it always has.
+  const aggression = 0.18 + (WARM_UP.snacks / SNACKS_REQUIRED_FOR_ESCAPE) * 0.55;
+  assert.ok(Math.abs(third - (0.72 - aggression * 0.18)) < 0.01, `Third warning ${third}`);
+});
+
+test('A warning shot misses a fly that does nothing, and the next strike does not', () => {
+  const sim = new FlyVsLizardSim(shell, manifest.colliders, 'escape');
+  sim.warningShots = 1;
+  sim.lizard.stateTimer = 0;
+  sim.fly.position = [0.25, 1.35, 0.65];
+  const seen: string[] = [];
+  for (let i = 0; i < 60 * 8 && sim.stats.outcome === 'playing'; i++) {
+    for (const e of sim.step(1 / 60, ZERO_INPUT)) seen.push(e.type);
+  }
+  assert.ok(seen.indexOf('warning_shot') >= 0);
+  assert.ok(seen.indexOf('fly_caught') > seen.indexOf('warning_shot'));
+  assert.equal(sim.stats.score, 0, 'A strike that misses on purpose earns nothing');
+});
+
+test('The thumb stick is still near the centre, full at its edge and never more', () => {
+  assert.deepEqual(stickPush(3, 3), { strafe: 0, forward: 0 });
+  const up = stickPush(0, -44);
+  assert.ok(Math.abs(up.forward - 1) < 1e-9 && Math.abs(up.strafe) < 1e-9);
+  const far = stickPush(300, -400);
+  assert.ok(Math.abs(Math.hypot(far.strafe, far.forward) - 1) < 1e-9);
+});
+
+test('A warning shot whips past behind a moving fly, within his reach', () => {
+  for (const strafe of [1, -1]) {
+    const sim = new FlyVsLizardSim(shell, manifest.colliders, 'escape');
+    sim.warningShots = 1;
+    sim.lizard.stateTimer = 0;
+    sim.fly.position = [0.25, 1.35, 0.65];
+    let struck = false;
+    for (let i = 0; i < 60 * 4 && !struck; i++) {
+      // Hover through the crouch, then drift: slow enough to stay in range.
+      const drifting = sim.lizard.aimLockProgress > 0.5;
+      struck = sim.step(1 / 60, { ...ZERO_INPUT, strafe: drifting ? strafe * 0.3 : 0 }).some((e) => e.type === 'tongue_snap');
+    }
+    assert.ok(struck);
+    const { mouthPos, tongueTarget } = sim.lizard;
+    const { position, velocity } = sim.fly;
+    const toTarget = [tongueTarget[0] - position[0], tongueTarget[2] - position[2]];
+    assert.ok(toTarget[0] * velocity[0] + toTarget[1] * velocity[2] < 0, 'The tongue goes where the fly is not heading');
+    const reach = Math.hypot(...tongueTarget.map((v, k) => v - mouthPos[k]));
+    assert.ok(reach < 2.45 + 0.18 * 0.5 - WARM_UP.reach + 0.36, `Tongue reaches ${reach} m`);
+  }
 });

@@ -117,7 +117,7 @@ export interface LoftAtmosphere {
  * 680 Drifting Sunlit Dust Motes that physically swirl in your Tiny-Whoop's prop-wash vortex +
  * Tactile duct-guard bump dust/spark burst pool!
  */
-export function createLoftAtmosphere(manifest: LoftManifest): LoftAtmosphere {
+export function createLoftAtmosphere(manifest: LoftManifest, pixelRatio: number): LoftAtmosphere {
   const group = new THREE.Group();
   group.name = 'LoftAtmosphere';
 
@@ -258,7 +258,7 @@ export function createLoftAtmosphere(manifest: LoftManifest): LoftAtmosphere {
       uWin0: { value: w0 },
       uWin1: { value: w1 },
       uWin2: { value: w2 },
-      uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+      uPixelRatio: { value: pixelRatio },
     },
     vertexShader: /* glsl */ `
       attribute vec4 aSeed;
@@ -333,7 +333,7 @@ export function createLoftAtmosphere(manifest: LoftManifest): LoftAtmosphere {
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     uniforms: {
-      uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+      uPixelRatio: { value: pixelRatio },
     },
     vertexShader: /* glsl */ `
       attribute float aLife;

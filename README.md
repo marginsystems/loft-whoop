@@ -36,6 +36,10 @@ Open Web Arcade also lists other [open-source Three.js games](https://openwebarc
 | Mute Audio | `M` |
 | Pause / Menu | `P` / `Esc` |
 
+On a phone or tablet the left thumb flies, the right thumb turns and aims, and the Dash button is its own charge meter. Sound, camera and restart are in the pause menu.
+
+The clock and Rex wait for your first move. He warms up with you: until the third snack he strikes slower, reaches less far and rests longer. A player who has never dodged a strike gets one that misses on purpose.
+
 ## Tech Stack
 
 - **Three.js + WebGL2** with **Blender 4.4 Cycles Metal GPU** path-traced HDR GI lightmaps (`4× 2048×2048` WebP atlases), Lagarde/Frostbite specular occlusion, 360° indoor reflection probe (`env_loft.hdr`), calibrated real-time sunlight & shadows, volumetric sunbeams, and Blender AgX Punchy filmic post-processing.
@@ -47,7 +51,7 @@ Open Web Arcade also lists other [open-source Three.js games](https://openwebarc
 
 ```bash
 npm install
-npm test          # Runs 7 headless flight, steering, lizard AI & escape unit tests
+npm test          # Runs the headless flight, steering, lizard AI, touch stick & lighting tests
 npm run typecheck # Strict TypeScript check
 npm run dev       # Launch Vite dev server on http://localhost:5203
 npm run build     # Production build to ./dist
