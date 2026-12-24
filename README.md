@@ -49,6 +49,10 @@ The marker leads to the nearest snack that Rex is not sitting beside, or to the 
 - **Zero-Freeze Runtime Architecture:** Constant WebGL light counts, unified lightmap shader cache key, startup GPU program pre-compilation (`renderer.compile`), and pooled pickup particles keep frame times locked at `60 FPS` (`16.8 ms` max frame time across all pickups & window unlock).
 - **Hybrid ElevenLabs + WebAudio Engine (`src/audio/fly-audio.ts`):** 10 bespoke ElevenLabs creature & loft sound effects paired with a soft filtered procedural insect wing hum.
 
+## Remix it
+
+Make your own version: tell your agent "remix this game, but make Rex a cat". [REMIX.md](./REMIX.md) is the guide for it, and `src/remix.config.ts` holds the speeds, the hunter, the snacks, the colors and the words. How to publish yours: [openwebarcade.com/games/loft-whoop/remix](https://openwebarcade.com/games/loft-whoop/remix).
+
 ## Development
 
 ```bash

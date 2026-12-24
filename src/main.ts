@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import type { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
+import { REMIX } from './remix.config.ts';
 import type { CameraViewMode, GameMode, LoftManifest, SimEvent, SnackItem, Vec3Tuple } from './types.ts';
 import { applyCyclesLightmapsToLoft, loadCyclesLightMaps } from './render/lightmap-material.ts';
 import { buildLoftBounceScene } from './render/loft-bounce-scene.ts';
@@ -21,7 +22,7 @@ import { setLabel } from './ui/label.ts';
 import { FlyAudioEngine } from './audio/fly-audio.ts';
 import { pointToOBB, type RoomShell } from './sim/collision.ts';
 import { FLY_DASH_COST, getFlyAimDirection } from './sim/fly-physics.ts';
-import { ESCAPE_WINDOW_POS, FlyVsLizardSim, pickMarkedSnack } from './sim/lizard-ai.ts';
+import { computeMouthPos, ESCAPE_WINDOW_POS, FlyVsLizardSim, pickMarkedSnack } from './sim/lizard-ai.ts';
 
 declare global {
   interface Window {
@@ -31,6 +32,10 @@ declare global {
     __BUZZ_OUT__?: Record<string, unknown>;
   }
 }
+
+/** The hunter in the texts: his name, and what he strikes with. */
+const HUNTER = REMIX.hunter.name.toUpperCase();
+const WEAPON = REMIX.hunter.weapon;
 
 const STORAGE_BEST_ESCAPE_MS = 'buzz_out_best_escape_ms_v1';
 const STORAGE_BEST_ENDLESS = 'buzz_out_best_endless_v1';
@@ -301,7 +306,7 @@ async function boot(): Promise<void> {
   // Calibrated real-time golden afternoon sunlight + crisp shadows
   const sunLight = new THREE.DirectionalLight(
     new THREE.Color(...manifest.sun.color),
-    manifest.sun.intensity * 1.12,
+    manifest.sun.intensity * REMIX.look.sunStrength,
   );
   sunLight.target.position.set(-0.3, 0.9, 0.0);
   sunLight.position.copy(sunLight.target.position).addScaledVector(sunDir, 15.0);
@@ -415,7 +420,7 @@ async function boot(): Promise<void> {
   const updateTitleBestBadge = () => {
     if (selectedMode === 'escape') {
       const bestMs = loadNumber(STORAGE_BEST_ESCAPE_MS);
-      setLabel(titleBestTag, bestMs ? `BEST ESCAPE: ${formatTime(bestMs / 1000)}` : 'ESCAPE PAR: 00:38.0');
+      setLabel(titleBestTag, bestMs ? `BEST ESCAPE: ${formatTime(bestMs / 1000)}` : `ESCAPE PAR: ${formatTime(REMIX.score.medalSeconds.gold)}`);
     } else {
       const bestPts = loadNumber(STORAGE_BEST_ENDLESS);
       setLabel(titleBestTag, bestPts ? `BEST SCORE: ${bestPts.toLocaleString()} PTS` : 'ENDLESS HIGH SCORE');
@@ -457,14 +462,14 @@ async function boot(): Promise<void> {
       modalBadge.textContent = 'PAUSED';
       modalTitle.textContent = 'FLIGHT PAUSED';
       modalSubtitle.textContent = touch
-        ? 'Left thumb flies where you aim, right thumb aims. Dash gets you past his tongue.'
+        ? `Left thumb flies where you aim, right thumb aims. Dash gets you past his ${WEAPON}.`
         : 'The mouse turns, W A S D flies. Shift or right-click is the Buzz-Dash.';
       modalStats.classList.add('hidden');
       modalPrimaryBtn.textContent = 'RESUME';
     } else if (kind === 'caught') {
-      modalBadge.textContent = 'GULP!';
+      modalBadge.textContent = REMIX.texts.caughtBadge;
       modalBadge.classList.add('caught');
-      modalTitle.textContent = 'SNATCHED BY REX!';
+      modalTitle.textContent = `${REMIX.texts.caughtTitle} ${HUNTER}!`;
       modalSubtitle.textContent = caughtReason(
         { jaws: sim.caughtInJaws, unseen: struckUnseen, stamina: sim.fly.stamina, sinceDash: sim.sinceDash },
         touch,
@@ -481,7 +486,7 @@ async function boot(): Promise<void> {
     } else {
       modalBadge.textContent = `ESCAPED · ${sim.stats.medal} MEDAL`;
       modalBadge.classList.add('escaped');
-      modalTitle.textContent = 'OUT INTO THE SUN!';
+      modalTitle.textContent = REMIX.texts.escapedTitle;
       modalSubtitle.textContent = escapeNote(sim.stats.medal, sim.stats.elapsedSec, sim.stats.closeCalls, bestBeforeMs);
       modalStats.classList.remove('hidden');
       statTime.textContent = formatTime(sim.stats.elapsedSec);
@@ -518,7 +523,7 @@ async function boot(): Promise<void> {
     hudControlsStrip.classList.remove('hidden');
     syncLabels();
     // Stays up until the first move, which starts the clock and Rex.
-    showCallout(touch ? 'LEFT THUMB FLIES, RIGHT THUMB TURNS' : 'HOLD W TO FLY. REX WAITS FOR YOU', false, Infinity);
+    showCallout(touch ? 'LEFT THUMB FLIES, RIGHT THUMB TURNS' : `HOLD W TO FLY. ${HUNTER} WAITS FOR YOU`, false, Infinity);
     lockMouse();
   };
 
@@ -727,7 +732,7 @@ async function boot(): Promise<void> {
         case 'window_unlocked':
           audio.playWindowUnlock();
           interactables.triggerBurst(ESCAPE_WINDOW_POS, 0x7effc6);
-          showCallout('WINDOW OPEN! FLY TO THE SUNLIGHT!', true, 3.2);
+          showCallout(REMIX.texts.windowOpen, true, 3.2);
           break;
         case 'fly_caught':
           audio.playCaught();
@@ -793,7 +798,7 @@ async function boot(): Promise<void> {
       setLabel(hudObjective, `Eat ${left} more sugar snack${left === 1 ? '' : 's'} to unlock the window!`);
       hudObjective.classList.remove('escape-ready');
     } else {
-      setLabel(hudObjective, 'Dodge Rex’s sticky tongue for ×8 combo bonuses!');
+      setLabel(hudObjective, `Dodge ${REMIX.hunter.name}’s sticky ${WEAPON} for ×${REMIX.score.maxCombo} combo bonuses!`);
       hudObjective.classList.remove('escape-ready');
     }
 
@@ -808,19 +813,19 @@ async function boot(): Promise<void> {
     hudThreat.classList.remove('safe', 'near', 'strike');
     if (screenState === 'escaped') {
       hudThreat.classList.add('safe');
-      setLabel(hudThreatText, 'REX WATCHES YOU GO', 'gone');
+      setLabel(hudThreatText, `${HUNTER} WATCHES YOU GO`, 'gone');
     } else if (isAiming) {
       hudThreat.classList.add('strike');
-      setLabel(hudThreatText, touch ? 'TONGUE LOCK! TAP DASH!' : 'TONGUE LOCK! PRESS SHIFT!', 'strike');
+      setLabel(hudThreatText, touch ? `${WEAPON.toUpperCase()} LOCK! TAP DASH!` : `${WEAPON.toUpperCase()} LOCK! PRESS SHIFT!`, 'strike');
     } else if (sim.waiting) {
       hudThreat.classList.add('safe');
-      setLabel(hudThreatText, 'REX IS WATCHING YOU', 'waiting');
+      setLabel(hudThreatText, `${HUNTER} IS WATCHING YOU`, 'waiting');
     } else if (liz.distToFly < 3.4) {
       hudThreat.classList.add('near');
-      setLabel(hudThreatText, `REX CLOSING IN · ${liz.distToFly.toFixed(1)}M`, 'near');
+      setLabel(hudThreatText, `${HUNTER} CLOSING IN · ${liz.distToFly.toFixed(1)}M`, 'near');
     } else {
       hudThreat.classList.add('safe');
-      setLabel(hudThreatText, `REX STALKING · ${liz.distToFly.toFixed(1)}M`, 'safe');
+      setLabel(hudThreatText, `${HUNTER} STALKING · ${liz.distToFly.toFixed(1)}M`, 'safe');
     }
 
     reticleWarnRing.classList.toggle('active', isAiming);
@@ -842,7 +847,7 @@ async function boot(): Promise<void> {
     touchDashFill.style.transform = `scaleY(${sim.fly.stamina.toFixed(3)})`;
     touchDash.classList.toggle('now', isAiming && sim.fly.stamina >= FLY_DASH_COST);
     if (calloutUntil === Infinity && !sim.waiting) {
-      showCallout(sim.stats.mode === 'escape' ? 'EAT 6 SNACKS. DODGE REX!' : 'EAT ALL YOU CAN. DODGE REX!', false, 2.5);
+      showCallout(sim.stats.mode === 'escape' ? `EAT ${sim.stats.snacksRequired} SNACKS. DODGE ${HUNTER}!` : `EAT ALL YOU CAN. DODGE ${HUNTER}!`, false, 2.5);
     }
 
     const calloutActive = elapsedClock < calloutUntil && calloutText.length > 0;
@@ -994,10 +999,7 @@ async function boot(): Promise<void> {
         sim.lizard.yaw = lizYaw;
         sim.lizard.aiState = 'TONGUE_EXTEND';
         sim.lizard.aimLockProgress = 1.0;
-        const mx = 1.42 + Math.sin(lizYaw) * 0.34;
-        const my = 0.78 + 0.15;
-        const mz = 1.08 + Math.cos(lizYaw) * 0.34;
-        sim.lizard.mouthPos = [mx, my, mz];
+        sim.lizard.mouthPos = computeMouthPos(sim.lizard.position, lizYaw);
         sim.lizard.tongueTarget = [0.94, 1.27, 1.78];
         sim.lizard.tongueTip = [0.96, 1.26, 1.75];
         sim.lizard.tongueExtension = 0.92;
@@ -1031,10 +1033,10 @@ async function boot(): Promise<void> {
         sim.lizard.yaw = Math.atan2(sim.fly.position[0] - 0.0, sim.fly.position[2] - 3.08);
         sim.lizard.aiState = 'AIM_LOCK';
         sim.lizard.aimLockProgress = 0.85;
-        sim.lizard.mouthPos = [0.0 + Math.sin(sim.lizard.yaw) * 0.34, 0.64, 3.08 + Math.cos(sim.lizard.yaw) * 0.34];
+        sim.lizard.mouthPos = computeMouthPos(sim.lizard.position, sim.lizard.yaw);
         sim.lizard.tongueTarget = [-0.40, 1.80, 1.65];
         flyRig.resetTrail(sim.fly.position);
-        showCallout('WINDOW OPEN! FLY TO THE SUNLIGHT!', true, 10.0);
+        showCallout(REMIX.texts.windowOpen, true, 10.0);
       } else if (preset === 'first_person') {
         cameraView = 'first-person';
         sim.fly.position = [0.32, 1.34, 2.15];
@@ -1044,7 +1046,7 @@ async function boot(): Promise<void> {
         sim.lizard.yaw = Math.atan2(sim.fly.position[0] - 1.22, sim.fly.position[2] - 1.15);
         sim.lizard.aiState = 'AIM_LOCK';
         sim.lizard.aimLockProgress = 0.82;
-        sim.lizard.mouthPos = [1.22 + Math.sin(sim.lizard.yaw) * 0.34, 0.93, 1.15 + Math.cos(sim.lizard.yaw) * 0.34];
+        sim.lizard.mouthPos = computeMouthPos(sim.lizard.position, sim.lizard.yaw);
         sim.lizard.tongueTarget = [...sim.fly.position];
         flyRig.resetTrail(sim.fly.position);
         syncLabels();
@@ -1110,7 +1112,7 @@ async function boot(): Promise<void> {
       sim.lizard.moveProgress = 1;
       sim.lizard.aimLockProgress = 0;
       sim.lizard.tongueExtension = 0;
-      sim.lizard.mouthPos = [1.48 + Math.sin(sim.lizard.yaw) * 0.34, 0.93, 1.08 + Math.cos(sim.lizard.yaw) * 0.34];
+      sim.lizard.mouthPos = computeMouthPos(sim.lizard.position, sim.lizard.yaw);
 
       // On a tall screen the card covers the lower half, so Rex moves up and to the middle.
       const tall = window.innerWidth < window.innerHeight;
@@ -1161,9 +1163,9 @@ async function boot(): Promise<void> {
       } else if (cameraView === 'third-person') {
         const aim = getFlyAimDirection(sim.fly.yaw, sim.fly.pitch);
         const idealCam: Vec3Tuple = [
-          sim.fly.position[0] - aim[0] * 0.58,
+          sim.fly.position[0] - aim[0] * REMIX.look.cameraDistance,
           sim.fly.position[1] - aim[1] * 0.42 + 0.16,
-          sim.fly.position[2] - aim[2] * 0.58,
+          sim.fly.position[2] - aim[2] * REMIX.look.cameraDistance,
         ];
         computeSafeChaseCameraPos(sim.fly.position, idealCam, shell, manifest, safeCamVec);
         camera.position.copy(safeCamVec);
@@ -1220,7 +1222,7 @@ async function boot(): Promise<void> {
       dt,
       dashAmount,
       danger,
-      targetExposure: screenState === 'title' ? 1.18 : screenState === 'escaped' ? 1.9 : 1.15,
+      targetExposure: screenState === 'title' ? 1.18 : screenState === 'escaped' ? 1.9 : REMIX.look.brightness,
     });
   }
 

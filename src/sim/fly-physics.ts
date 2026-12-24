@@ -1,17 +1,18 @@
 import type { ColliderOBB, FlyInputSample, FlyState, Vec3Tuple } from '../types.ts';
+import { REMIX } from '../remix.config.ts';
 import { resolveWhoopCollision, type RoomShell } from './collision.ts';
 
 export const FLY_RADIUS = 0.045;
 export const FLY_MAX_PITCH = (60 * Math.PI) / 180;
 
-export const FLY_CRUISE_SPEED = 3.65;
-export const FLY_STRAFE_SPEED = 3.1;
-export const FLY_VERT_SPEED = 2.65;
-export const FLY_DASH_SPEED = 8.4;
-export const FLY_DASH_DURATION = 0.24;
-export const FLY_DASH_COOLDOWN = 0.42;
-export const FLY_DASH_COST = 0.36;
-export const FLY_STAMINA_REGEN = 0.30; // full bar in ~3.3s
+export const FLY_CRUISE_SPEED = REMIX.player.flySpeed;
+export const FLY_STRAFE_SPEED = REMIX.player.strafeSpeed;
+export const FLY_VERT_SPEED = REMIX.player.climbSpeed;
+export const FLY_DASH_SPEED = REMIX.player.dashSpeed;
+export const FLY_DASH_DURATION = REMIX.player.dashSeconds;
+export const FLY_DASH_COOLDOWN = REMIX.player.dashCooldown;
+export const FLY_DASH_COST = REMIX.player.dashCost;
+export const FLY_STAMINA_REGEN = REMIX.player.dashRefill;
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;

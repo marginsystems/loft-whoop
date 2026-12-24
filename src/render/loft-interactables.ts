@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { REMIX } from '../remix.config.ts';
 import type { SnackItem, SnackKind, Vec3Tuple } from '../types.ts';
 import { ESCAPE_WINDOW_POS } from '../sim/lizard-ai.ts';
 import { patchLoftBounceMaterial } from './loft-bounce.ts';
@@ -18,14 +19,7 @@ interface BurstParticle {
   maxLife: number;
 }
 
-const SNACK_COLORS: Record<SnackKind, { core: number; emissive: number }> = {
-  croissant: { core: 0xffcc52, emissive: 0xd98412 },
-  apple: { core: 0xff5a4a, emissive: 0xc82418 },
-  honey: { core: 0xffbe2b, emissive: 0xe07e00 },
-  sugar: { core: 0xfff8e2, emissive: 0xe6b84c },
-  nectar: { core: 0xff8c38, emissive: 0xd84c0a },
-  dewdrop: { core: 0x6ce8ff, emissive: 0x169bd8 },
-};
+const SNACK_COLORS: Record<SnackKind, { core: number; emissive: number }> = REMIX.snacks.colors;
 
 /**
  * Renders glowing Sugar Snacks around the sunlit loft + the Unlocked Sunlit Escape Window Portal.
@@ -48,7 +42,7 @@ export class LoftInteractablesVisuals {
     this.portalGroup.position.set(ESCAPE_WINDOW_POS[0], ESCAPE_WINDOW_POS[1], ESCAPE_WINDOW_POS[2]);
 
     const outerMat = new THREE.MeshBasicMaterial({
-      color: 0xffe066,
+      color: REMIX.look.windowRingColor,
       transparent: true,
       opacity: 0.92,
       blending: THREE.AdditiveBlending,
@@ -58,7 +52,7 @@ export class LoftInteractablesVisuals {
     this.portalGroup.add(this.portalRingOuter);
 
     const innerMat = new THREE.MeshBasicMaterial({
-      color: 0x7effc6,
+      color: REMIX.look.windowInnerRingColor,
       transparent: true,
       opacity: 0.85,
       blending: THREE.AdditiveBlending,

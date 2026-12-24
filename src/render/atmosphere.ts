@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { REMIX } from '../remix.config.ts';
 import type { LoftManifest, Vec3Tuple } from '../types.ts';
 
 /**
@@ -133,7 +134,7 @@ export function createLoftAtmosphere(manifest: LoftManifest, pixelRatio: number)
       side: THREE.DoubleSide,
       uniforms: {
         uTime: { value: 0 },
-        uColor: { value: new THREE.Color(1.0, 0.82, 0.48) },
+        uColor: { value: new THREE.Color(...REMIX.look.sunbeamColor) },
         uOpacity: { value: opacity },
         uRayFreq: { value: rayFreq },
       },

@@ -11,30 +11,21 @@ import type {
   SnackItem,
   Vec3Tuple,
 } from '../types.ts';
+import { REMIX } from '../remix.config.ts';
 import { pointToOBB, type RoomShell } from './collision.ts';
 import { createInitialFlyState, FLY_DASH_COOLDOWN, FLY_DASH_DURATION, stepFlyPhysics } from './fly-physics.ts';
 
+const HUNTER = REMIX.hunter;
+
 export const ESCAPE_WINDOW_POS: Vec3Tuple = [0.0, 2.15, 3.22];
 export const ESCAPE_WINDOW_RADIUS = 0.56;
-export const SNACKS_REQUIRED_FOR_ESCAPE = 6;
+export const SNACKS_REQUIRED_FOR_ESCAPE = REMIX.snacks.needed;
 
 /**
  * How much gentler Rex is before the first snack. It fades out with every snack and is gone at `snacks`,
  * so a new player learns the dash from slow, short strikes and everybody else meets the full Rex.
  */
-export const WARM_UP = {
-  snacks: 3,
-  /** Metres taken off his reach. */
-  reach: 0.5,
-  /** Seconds added to the crouch before a strike. */
-  warning: 0.5,
-  /** Seconds added to the moment before the strike when his aim no longer follows the fly. */
-  commit: 0.3,
-  /** Seconds added to his rest after a miss. */
-  rest: 1.4,
-  /** Metres per second taken off his run. */
-  speed: 0.5,
-};
+export const WARM_UP = REMIX.warmUp;
 
 /** Curated elevation-accurate furniture & floor perches across the Cycles-baked sunlit loft. */
 export const LOFT_PERCHES: readonly LizardPerch[] = [
@@ -56,16 +47,7 @@ export const LOFT_PERCHES: readonly LizardPerch[] = [
 
 const PERCH_BY_ID = new Map<string, LizardPerch>(LOFT_PERCHES.map((p) => [p.id, p]));
 
-const SNACK_PRESETS: readonly Omit<SnackItem, 'collected' | 'respawnTimer'>[] = [
-  { id: 'snack_croissant', label: 'Croissant Crumb', kind: 'croissant', position: [1.10, 0.99, 1.15] },
-  { id: 'snack_apple', label: 'Sweet Apple Drop', kind: 'apple', position: [2.22, 0.99, 1.18] },
-  { id: 'snack_sugar', label: 'Coffee Sugar Cube', kind: 'sugar', position: [-2.30, 0.83, -0.32] },
-  { id: 'snack_nectar', label: 'Desk Lamp Nectar', kind: 'nectar', position: [1.55, 1.16, -2.52] },
-  { id: 'snack_honey', label: 'Chandelier Honey', kind: 'honey', position: [-2.35, 2.24, 0.15] },
-  { id: 'snack_dewdrop', label: 'Mezzanine Dewdrop', kind: 'dewdrop', position: [3.85, 2.28, 0.35] },
-  { id: 'snack_arch', label: 'Oak Arch Honey', kind: 'honey', position: [-0.30, 1.30, -0.55] },
-  { id: 'snack_sofa', label: 'Sofa Sugar Crumb', kind: 'croissant', position: [-2.55, 1.12, -2.12] },
-];
+const SNACK_PRESETS: readonly Omit<SnackItem, 'collected' | 'respawnTimer'>[] = REMIX.snacks.spots;
 
 function dist3(a: Vec3Tuple, b: Vec3Tuple): number {
   return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -121,14 +103,15 @@ export function hasClearTongueLOS(
 
 export function computeMouthPos(pos: Vec3Tuple, yaw: number): Vec3Tuple {
   // Lizard model (0.72x scale) faces +Z locally; snout mouth sits ~0.34m forward and +0.15m above perch surface
-  return [pos[0] + Math.sin(yaw) * 0.34, pos[1] + 0.15, pos[2] + Math.cos(yaw) * 0.34];
+  const forward = 0.34 * REMIX.hunter.size;
+  return [pos[0] + Math.sin(yaw) * forward, pos[1] + 0.15 * REMIX.hunter.size, pos[2] + Math.cos(yaw) * forward];
 }
 
 /** Escape medals from the best down, and the time that earns each. */
 export const ESCAPE_MEDALS: readonly { tier: MedalTier; within: number }[] = [
-  { tier: 'ACE', within: 26 },
-  { tier: 'GOLD', within: 38 },
-  { tier: 'SILVER', within: 54 },
+  { tier: 'ACE', within: REMIX.score.medalSeconds.ace },
+  { tier: 'GOLD', within: REMIX.score.medalSeconds.gold },
+  { tier: 'SILVER', within: REMIX.score.medalSeconds.silver },
   { tier: 'BRONZE', within: Infinity },
 ];
 
@@ -169,10 +152,10 @@ export function pickMarkedSnack(
 }
 
 export function computeEndlessMedal(score: number): MedalTier {
-  if (score >= 4500) return 'ACE';
-  if (score >= 2800) return 'GOLD';
-  if (score >= 1500) return 'SILVER';
-  if (score >= 600) return 'BRONZE';
+  if (score >= REMIX.score.medalPoints.ace) return 'ACE';
+  if (score >= REMIX.score.medalPoints.gold) return 'GOLD';
+  if (score >= REMIX.score.medalPoints.silver) return 'SILVER';
+  if (score >= REMIX.score.medalPoints.bronze) return 'BRONZE';
   return 'NONE';
 }
 
@@ -217,7 +200,7 @@ export class FlyVsLizardSim {
       moveProgress: 1,
       moveStartPos: [...startPerch.position],
       moveEndPos: [...startPerch.position],
-      moveSpeed: 1.65,
+      moveSpeed: HUNTER.runSpeed,
       aggression: 0.15,
       aimLockProgress: 0,
       mouthPos: mouth,
@@ -347,16 +330,16 @@ export class FlyVsLizardSim {
         continue;
       }
 
-      if (dist3(this.fly.position, snack.position) <= 0.34) {
+      if (dist3(this.fly.position, snack.position) <= REMIX.snacks.eatDistance) {
         snack.collected = true;
-        snack.respawnTimer = 14.0;
+        snack.respawnTimer = REMIX.snacks.respawnSeconds;
         this.stats.snacksEaten += 1;
-        this.stats.combo = Math.min(8, this.stats.combo + 1);
-        this.stats.comboTimer = 8.0;
-        const pts = 100 * this.stats.combo;
+        this.stats.combo = Math.min(REMIX.score.maxCombo, this.stats.combo + 1);
+        this.stats.comboTimer = REMIX.score.comboSeconds;
+        const pts = REMIX.score.snackPoints * this.stats.combo;
         this.stats.score += pts;
         // Eating sugar instantly restores dash energy!
-        this.fly.stamina = Math.min(1.0, this.fly.stamina + 0.55);
+        this.fly.stamina = Math.min(1.0, this.fly.stamina + REMIX.snacks.dashRefill);
 
         events.push({
           type: 'snack_eat',
@@ -438,7 +421,11 @@ export class FlyVsLizardSim {
 
     // Aggression scales cleanly with snacks eaten, time, and window unlock frenzy
     const snackProg = clamp(this.stats.snacksEaten / SNACKS_REQUIRED_FOR_ESCAPE, 0, 1.4);
-    liz.aggression = clamp(0.18 + snackProg * 0.55 + (this.stats.windowUnlocked ? 0.35 : 0), 0.18, 1.0);
+    liz.aggression = clamp(
+      HUNTER.angerAtStart + snackProg * HUNTER.angerFromSnacks + (this.stats.windowUnlocked ? HUNTER.angerWhenOpen : 0),
+      HUNTER.angerAtStart,
+      1.0,
+    );
 
     const mouth = computeMouthPos(liz.position, liz.yaw);
     liz.mouthPos = mouth;
@@ -446,8 +433,8 @@ export class FlyVsLizardSim {
     liz.hasLineOfSight = liz.distToFly < 3.6 && hasClearTongueLOS(mouth, fly.position, this.colliders);
 
     const gentle = clamp(1 - this.stats.snacksEaten / WARM_UP.snacks, 0, 1);
-    const strikeRange = 2.45 + liz.aggression * 0.50 - gentle * WARM_UP.reach; // tongue reach, 2.95m at full aggression
-    const aimDuration = 0.72 - liz.aggression * 0.18 + gentle * WARM_UP.warning; // readable telegraph, down to 0.54s
+    const strikeRange = HUNTER.reach + liz.aggression * HUNTER.reachAngry - gentle * WARM_UP.reach; // tongue reach, 2.95m at full aggression
+    const aimDuration = HUNTER.warningSeconds - liz.aggression * HUNTER.warningAngry + gentle * WARM_UP.warning; // readable telegraph, down to 0.54s
     const commitTime = 0.16 + gentle * WARM_UP.commit;
 
     // Helper: smoothly turn Rex toward a world point
@@ -470,7 +457,7 @@ export class FlyVsLizardSim {
       // Move smoothly along perch graph if currently traveling
       if (liz.moveProgress < 1) {
         const segLen = Math.max(0.25, dist3(liz.moveStartPos, liz.moveEndPos));
-        const speed = 1.65 + liz.aggression * 1.35 - gentle * WARM_UP.speed; // up to 3.0 m/s frantic gecko scramble!
+        const speed = HUNTER.runSpeed + liz.aggression * HUNTER.runSpeedAngry - gentle * WARM_UP.speed; // up to 3.0 m/s frantic gecko scramble!
         liz.moveSpeed = speed;
         liz.moveProgress = Math.min(1, liz.moveProgress + (speed * dt) / segLen);
         const s = liz.moveProgress;
@@ -575,13 +562,13 @@ export class FlyVsLizardSim {
         const s = Math.min(1, maxReach / (Math.hypot(dx, dy, dz) || 1));
         liz.tongueTarget = [mNow[0] + dx * s, mNow[1] + dy * s, mNow[2] + dz * s];
         liz.aiState = 'TONGUE_EXTEND';
-        liz.stateTimer = 0.13; // 130ms lightning-fast whip!
+        liz.stateTimer = HUNTER.strikeSeconds; // 130ms lightning-fast whip!
         liz.tongueExtension = 0;
         events.push({ type: 'tongue_snap', position: [...mNow] });
       }
     } else if (liz.aiState === 'TONGUE_EXTEND') {
       liz.stateTimer -= dt;
-      liz.tongueExtension = clamp(1 - liz.stateTimer / 0.13, 0, 1);
+      liz.tongueExtension = clamp(1 - liz.stateTimer / HUNTER.strikeSeconds, 0, 1);
       const t = liz.tongueExtension;
       liz.tongueTip = [
         mouth[0] + (liz.tongueTarget[0] - mouth[0]) * t,
@@ -623,9 +610,9 @@ export class FlyVsLizardSim {
         if (!liz.closeCallAwarded && (minMissDist <= 0.78 || (recentlyDashed && minMissDist <= 2.1))) {
           liz.closeCallAwarded = true;
           this.stats.closeCalls += 1;
-          this.stats.combo = Math.min(8, this.stats.combo + 1);
-          this.stats.comboTimer = 8.0;
-          const pts = 150 * this.stats.combo;
+          this.stats.combo = Math.min(REMIX.score.maxCombo, this.stats.combo + 1);
+          this.stats.comboTimer = REMIX.score.comboSeconds;
+          const pts = REMIX.score.dodgePoints * this.stats.combo;
           this.stats.score += pts;
           this.fly.stamina = Math.min(1.0, this.fly.stamina + 0.45);
           events.push({
@@ -651,7 +638,7 @@ export class FlyVsLizardSim {
         liz.tongueExtension = 0;
         liz.aimLockProgress = 0;
         liz.aiState = 'COOLDOWN';
-        liz.stateTimer = 1.15 - liz.aggression * 0.35 + gentle * WARM_UP.rest;
+        liz.stateTimer = HUNTER.restSeconds - liz.aggression * HUNTER.restAngry + gentle * WARM_UP.rest;
       }
     } else if (liz.aiState === 'COOLDOWN') {
       liz.aimLockProgress = 0;

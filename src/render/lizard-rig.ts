@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { REMIX } from '../remix.config.ts';
 import type { LizardState, Vec3Tuple } from '../types.ts';
 import { patchLoftBounceMaterial } from './loft-bounce.ts';
 
@@ -60,14 +61,14 @@ export class LizardVisualRig {
     this.group.rotation.order = 'YXZ';
 
     // Permanently visible threat light on throat/head (intensity modulated cleanly to 0..N, zero shader stall!)
-    this.threatLight = new THREE.PointLight(0xff6b2b, 0.0, 2.2, 2.0);
-    this.threatLight.position.set(0, 0.28, 0.45);
+    this.threatLight = new THREE.PointLight(REMIX.hunter.warningLightColor, 0.0, 2.2, 2.0);
+    this.threatLight.position.set(0, 0.28 * REMIX.hunter.size, 0.45 * REMIX.hunter.size);
     this.group.add(this.threatLight);
 
     // Glossy wet pink sticky tongue shaft + sticky club tip
     const tongueMat = patchLoftBounceMaterial(
       new THREE.MeshStandardMaterial({
-        color: new THREE.Color(0xf0567a),
+        color: new THREE.Color(REMIX.hunter.tongueColor),
         roughness: 0.16,
         metalness: 0.02,
         emissive: new THREE.Color(0x521020),
@@ -76,7 +77,7 @@ export class LizardVisualRig {
     );
     const tipMat = patchLoftBounceMaterial(
       new THREE.MeshStandardMaterial({
-        color: new THREE.Color(0xff7898),
+        color: new THREE.Color(REMIX.hunter.tongueTipColor),
         roughness: 0.10,
         metalness: 0.05,
         emissive: new THREE.Color(0x881834),
@@ -100,7 +101,7 @@ export class LizardVisualRig {
     const aimGeom = new THREE.BufferGeometry();
     aimGeom.setAttribute('position', new THREE.BufferAttribute(this.aimLinePos, 3));
     this.aimLineMat = new THREE.LineBasicMaterial({
-      color: 0xff5a2c,
+      color: REMIX.hunter.aimLineColor,
       transparent: true,
       opacity: 0.0,
       depthWrite: false,
@@ -116,7 +117,7 @@ export class LizardVisualRig {
     const gltf = await loader.loadAsync('./models/lizard.glb');
     const root = gltf.scene;
     // Natural formidable house-gecko scale (~0.95m nose-to-tail — perches cleanly on dining table, sofa & sills!)
-    root.scale.setScalar(0.72);
+    root.scale.setScalar(0.72 * REMIX.hunter.size);
     root.traverse((o) => {
       if (o instanceof THREE.Mesh) {
         o.castShadow = true;
@@ -216,7 +217,7 @@ export class LizardVisualRig {
       p.throat.scale.set(puff, puff * (aiming ? 1.25 : 1.0), puff);
     }
     if (this.throatMat) {
-      this.throatMat.emissive.setHex(0xff4a12);
+      this.throatMat.emissive.setHex(REMIX.hunter.warningColor);
       this.throatMat.emissiveIntensity = aiming ? 0.45 + state.aimLockProgress * 1.65 : 0.0;
     }
     this.threatLight.intensity = aiming ? 0.8 + state.aimLockProgress * 2.4 : striking ? 2.2 : 0.0;

@@ -4,6 +4,7 @@ import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { REMIX } from '../remix.config.ts';
 
 /**
  * Clean, Zero-Headache Cinema Finishing Pass for BUZZ OUT:
@@ -23,7 +24,7 @@ class SunlitCinemaPass extends Pass {
       uniforms: {
         tDiffuse: { value: null },
         uTime: { value: 0 },
-        uExposure: { value: 1.15 },
+        uExposure: { value: REMIX.look.brightness },
         uDashBlur: { value: 0.0 },
         uDanger: { value: 0.0 },
         uResolution: { value: new THREE.Vector2(1280, 720) },
@@ -183,7 +184,7 @@ export function createCinemaPostPipeline(
   composer.addPass(smaaPass);
   composer.addPass(cinemaPass);
 
-  let smoothExposure = 1.15;
+  let smoothExposure = REMIX.look.brightness;
   let smoothDash = 0.0;
   let smoothDanger = 0.0;
 

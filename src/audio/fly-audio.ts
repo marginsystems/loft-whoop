@@ -3,6 +3,8 @@
  * Preloads all 10 bespoke ElevenLabs MP3s from ./audio/ during boot for zero-latency playback!
  */
 
+import { REMIX } from '../remix.config.ts';
+
 const AUDIO_MANIFEST = {
   lizard_hiss: './audio/lizard_hiss.mp3',
   lizard_crawl: './audio/lizard_crawl.mp3',
@@ -62,7 +64,7 @@ export class FlyAudioEngine {
     comp.connect(this.ctx.destination);
 
     this.masterGain = this.ctx.createGain();
-    this.masterGain.gain.value = this.muted ? 0 : 0.78;
+    this.masterGain.gain.value = this.muted ? 0 : REMIX.sound.master;
     this.masterGain.connect(comp);
 
     // Gentle warm low-volume wing hum (filtered triangle + soft sine — pleasant, never harsh!)
@@ -116,7 +118,7 @@ export class FlyAudioEngine {
     src.buffer = buf;
     src.loop = true;
     const g = this.ctx.createGain();
-    g.gain.value = 0.24;
+    g.gain.value = REMIX.sound.ambience;
     src.connect(g);
     g.connect(this.masterGain);
     src.start();
@@ -141,14 +143,14 @@ export class FlyAudioEngine {
       this.wingGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
     }
     if (this.ambienceGain && this.ctx) {
-      this.ambienceGain.gain.setTargetAtTime(active ? 0.24 : 0.08, this.ctx.currentTime, 0.25);
+      this.ambienceGain.gain.setTargetAtTime(active ? REMIX.sound.ambience : 0.08, this.ctx.currentTime, 0.25);
     }
   }
 
   setMuted(muted: boolean): void {
     this.muted = muted;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.78, this.ctx.currentTime, 0.04);
+      this.masterGain.gain.setTargetAtTime(muted ? 0 : REMIX.sound.master, this.ctx.currentTime, 0.04);
     }
   }
 

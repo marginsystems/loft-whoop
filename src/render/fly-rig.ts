@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { REMIX } from '../remix.config.ts';
 import type { FlyState } from '../types.ts';
 import { patchLoftBounceMaterial } from './loft-bounce.ts';
 
@@ -25,7 +26,7 @@ export class FlyVisualRig {
     this.group.rotation.order = 'YXZ';
 
     // Permanently visible subtle warm rim light on the fly so it always pops crisply even in shaded corners!
-    this.dashGlowLight = new THREE.PointLight(0xffe28a, 0.35, 1.4, 2.0);
+    this.dashGlowLight = new THREE.PointLight(REMIX.player.glowColor, 0.35, 1.4, 2.0);
     this.dashGlowLight.position.set(0, 0.06, 0);
     this.group.add(this.dashGlowLight);
 
@@ -34,7 +35,7 @@ export class FlyVisualRig {
     const geom = new THREE.BufferGeometry();
     geom.setAttribute('position', new THREE.BufferAttribute(this.trailPositions, 3));
     this.trailMat = new THREE.LineBasicMaterial({
-      color: 0xffe484,
+      color: REMIX.player.trailColor,
       transparent: true,
       opacity: 0.0,
       depthWrite: false,
@@ -49,7 +50,7 @@ export class FlyVisualRig {
     const gltf = await loader.loadAsync('./models/fly.glb');
     const root = gltf.scene;
     // Scale slightly (~1.35x) so our iridescent hero housefly looks super charming and crisp in third-person!
-    root.scale.setScalar(1.35);
+    root.scale.setScalar(REMIX.player.size);
     root.traverse((o) => {
       if (o instanceof THREE.Mesh) {
         o.castShadow = true;
