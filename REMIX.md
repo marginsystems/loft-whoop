@@ -199,7 +199,7 @@ with these two (the underscore tells TypeScript that the loader is not used on p
 
 - **Paths stay relative** (`./models/...`, never `/models/...`): the game runs from a subfolder. No requests to other servers, so no fonts, scripts or pictures from a CDN.
 - **No camera and no multiplayer server** in a remix. This game uses neither.
-- **No storage** on the arcade: wrap `localStorage` in `try`, as `loadNumber` in `src/main.ts` does.
+- **Saves work** on the arcade: it keeps `localStorage` for each game and player. Wrap every use in `try`, as `loadNumber` in `src/main.ts` does.
 - **Materials**: use `MeshStandardMaterial` for things that move, and call `patchLoftBounceMaterial` from `src/render/loft-bounce.ts` on it, or they miss the light of the room. The hunter's rig does that by itself.
 - **Lights**: do not add or hide lights during a flight, set their `intensity` instead. A new number of lights makes the game stop for a moment.
 - **Phones** load the `.phone.` copies. Add `?phone=1` to the address to see them, and look at your remix at 390 x 844 too. The thumb controls and their hints come with the first touch, not with that address.
