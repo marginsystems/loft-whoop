@@ -124,12 +124,48 @@ export function computeMouthPos(pos: Vec3Tuple, yaw: number): Vec3Tuple {
   return [pos[0] + Math.sin(yaw) * 0.34, pos[1] + 0.15, pos[2] + Math.cos(yaw) * 0.34];
 }
 
+/** Escape medals from the best down, and the time that earns each. */
+export const ESCAPE_MEDALS: readonly { tier: MedalTier; within: number }[] = [
+  { tier: 'ACE', within: 26 },
+  { tier: 'GOLD', within: 38 },
+  { tier: 'SILVER', within: 54 },
+  { tier: 'BRONZE', within: Infinity },
+];
+
+/** The time medals are given for: every close call takes a second and a half off. */
+export function medalTime(elapsedSec: number, closeCalls: number): number {
+  return elapsedSec - closeCalls * 1.5;
+}
+
 export function computeEscapeMedal(elapsedSec: number, closeCalls: number): MedalTier {
-  const effectiveSec = elapsedSec - closeCalls * 1.5;
-  if (effectiveSec <= 26) return 'ACE';
-  if (effectiveSec <= 38) return 'GOLD';
-  if (effectiveSec <= 54) return 'SILVER';
-  return 'BRONZE';
+  const time = medalTime(elapsedSec, closeCalls);
+  return ESCAPE_MEDALS.find((m) => time <= m.within)!.tier;
+}
+
+/** Closer to Rex than this, a snack is bait: his mouth reaches the way to it. */
+export const GUARDED_SNACK = 1.3;
+
+/**
+ * The snack the marker sends the player to: the nearest one Rex is not sitting beside, or the nearest of all when
+ * he sits beside every one left. It stays with `current` until another is clearly nearer, so it does not flicker.
+ */
+export function pickMarkedSnack(
+  snacks: readonly SnackItem[],
+  fly: Vec3Tuple,
+  rex: Vec3Tuple,
+  current: SnackItem | null = null,
+): SnackItem | null {
+  let best: SnackItem | null = null;
+  let bestWay = Infinity;
+  for (const s of snacks) {
+    if (s.collected) continue;
+    const way = dist3(s.position, fly) + (dist3(s.position, rex) < GUARDED_SNACK ? 100 : 0) - (s === current ? 0.3 : 0);
+    if (way < bestWay) {
+      bestWay = way;
+      best = s;
+    }
+  }
+  return best;
 }
 
 export function computeEndlessMedal(score: number): MedalTier {
@@ -151,8 +187,11 @@ export class FlyVsLizardSim {
   waiting = false;
   /** Strikes that miss on purpose. A player who has never dodged gets one, so the first lesson is not the last. */
   warningShots = 0;
+  /** Set when the fly flew into his mouth instead of being shot. */
+  caughtInJaws = false;
+  /** Seconds since the last dash. */
+  sinceDash = Infinity;
   private stepSoundAccum = 0;
-  private sinceDash = Infinity;
 
   constructor(shell: RoomShell, colliders: readonly ColliderOBB[], mode: GameMode = 'escape') {
     this.shell = shell;
@@ -227,6 +266,7 @@ export class FlyVsLizardSim {
     this.stats = this.createInitialStats(mode);
     this.stepSoundAccum = 0;
     this.sinceDash = Infinity;
+    this.caughtInJaws = false;
   }
 
   /** Chooses the neighbor perch (or current perch) that gets Rex closest to a target 3D point. */
@@ -252,6 +292,7 @@ export class FlyVsLizardSim {
   step(dt: number, input: FlyInputSample): SimEvent[] {
     const events: SimEvent[] = [];
     if (this.stats.outcome === 'escaped') {
+      this.stepFreeFlight(dt);
       return events;
     }
 
@@ -359,6 +400,19 @@ export class FlyVsLizardSim {
     this.stepLizard(dt, events);
 
     return events;
+  }
+
+  /** After the win the fly keeps going, out through the window and up into the sun. The clock has stopped. */
+  private stepFreeFlight(dt: number): void {
+    const fly = this.fly;
+    const blend = 1 - Math.exp(-4 * dt);
+    const out: Vec3Tuple = [0.5, 1.1, 3.4];
+    fly.velocity = fly.velocity.map((v, i) => v + (out[i] - v) * blend) as Vec3Tuple;
+    fly.position = fly.position.map((p, i) => p + fly.velocity[i] * dt) as Vec3Tuple;
+    fly.yaw = lerpAngle(fly.yaw, Math.atan2(-out[0], -out[2]), blend);
+    fly.pitch += (0.3 - fly.pitch) * blend;
+    fly.visualBank -= fly.visualBank * blend;
+    fly.dashTimer = Math.max(0, fly.dashTimer - dt);
   }
 
   private stepCaughtReel(dt: number): void {
@@ -614,6 +668,7 @@ export class FlyVsLizardSim {
     // Also catch the fly if it flies straight into Rex's open jaws/head!
     if (fly.dashTimer <= 0 && dist3(fly.position, mouth) < 0.22) {
       this.fly.caught = true;
+      this.caughtInJaws = true;
       liz.flyStuckToTongue = true;
       liz.tongueTarget = [...fly.position];
       liz.tongueTip = [...fly.position];

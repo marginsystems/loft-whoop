@@ -159,6 +159,31 @@ body.touch .for-touch {
   animation: warn-pulse 0.28s infinite alternate;
 }
 
+/* Turns around the aim point and points at Rex while he is outside the picture. */
+.rex-arrow {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  color: #ffc24a;
+  filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.85));
+}
+
+.rex-arrow svg {
+  position: absolute;
+  left: -12px;
+  top: -58px;
+  width: 24px;
+  height: 14px;
+  opacity: 0.8;
+  transition: color 0.16s ease, opacity 0.16s ease, transform 420ms var(--spring);
+}
+
+.rex-arrow.strike svg {
+  color: #ff5230;
+  opacity: 1;
+  transform: scale(1.35);
+}
+
 @keyframes warn-pulse {
   from {
     transform: scale(0.92);
@@ -659,6 +684,11 @@ body.touch .for-touch {
   padding: 20px;
   background: rgba(14, 12, 10, 0.62);
   backdrop-filter: blur(6px);
+}
+
+/* Out in the sun it is bright. */
+.overlay.modal-layout.won {
+  background: rgba(255, 226, 168, 0.3);
 }
 
 .modal-card {

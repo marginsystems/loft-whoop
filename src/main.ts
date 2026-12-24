@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
-import type { CameraViewMode, GameMode, LoftManifest, SimEvent, Vec3Tuple } from './types.ts';
+import type { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
+import type { CameraViewMode, GameMode, LoftManifest, SimEvent, SnackItem, Vec3Tuple } from './types.ts';
 import { applyCyclesLightmapsToLoft, loadCyclesLightMaps } from './render/lightmap-material.ts';
 import { buildLoftBounceScene } from './render/loft-bounce-scene.ts';
 import { createLoftBounceController } from './render/loft-bounce.ts';
@@ -11,13 +12,16 @@ import { createCinemaPostPipeline } from './render/post-pipeline.ts';
 import { FlyVisualRig } from './render/fly-rig.ts';
 import { LizardVisualRig } from './render/lizard-rig.ts';
 import { LoftInteractablesVisuals } from './render/loft-interactables.ts';
+import { turnToSee } from './game/bearing.ts';
+import { phoneCopy, wantsPhoneCopies } from './render/phone.ts';
 import { FlyInputController } from './game/fly-input.ts';
+import { caughtReason, escapeNote } from './game/results.ts';
 import { installTouchControls } from './game/touch-controls.ts';
 import { setLabel } from './ui/label.ts';
 import { FlyAudioEngine } from './audio/fly-audio.ts';
 import { pointToOBB, type RoomShell } from './sim/collision.ts';
 import { FLY_DASH_COST, getFlyAimDirection } from './sim/fly-physics.ts';
-import { ESCAPE_WINDOW_POS, FlyVsLizardSim } from './sim/lizard-ai.ts';
+import { ESCAPE_WINDOW_POS, FlyVsLizardSim, pickMarkedSnack } from './sim/lizard-ai.ts';
 
 declare global {
   interface Window {
@@ -33,8 +37,9 @@ const STORAGE_BEST_ENDLESS = 'buzz_out_best_endless_v1';
 /** Set once this player has dodged a strike with a dash. */
 const STORAGE_HAS_DODGED = 'buzz_out_has_dodged_v1';
 
-/** Size of models/loft.glb, for hosts that do not send it. */
+/** Sizes of models/loft.glb and its phone copy, for hosts that do not send them. */
 const LOFT_BYTES = 9_543_112;
+const LOFT_PHONE_BYTES = 8_907_764;
 
 function formatTime(sec: number): string {
   const s = Math.max(0, sec);
@@ -160,6 +165,7 @@ async function boot(): Promise<void> {
   const waypointLabel = document.getElementById('waypoint-label')!;
   const reticle = document.getElementById('reticle')!;
   const reticleWarnRing = document.getElementById('reticle-warn-ring')!;
+  const rexArrow = document.getElementById('rex-arrow')!;
 
   const modalOverlay = document.getElementById('modal-overlay')!;
   const modalBadge = document.getElementById('modal-badge')!;
@@ -183,7 +189,7 @@ async function boot(): Promise<void> {
 
   // Phones and tablets get thumb controls and hints for thumbs. Any other screen switches at its first touch,
   // and back when the mouse or a flight key is used.
-  const touchDevice = window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+  const touchDevice = window.matchMedia('(pointer: coarse)').matches;
   let touch = touchDevice;
   const useTouch = (on: boolean) => {
     touch = on;
@@ -191,8 +197,10 @@ async function boot(): Promise<void> {
   };
   useTouch(touch);
 
-  // Phones draw at 1.5 pixels per point at most: they have the least graphics memory and the smallest screens.
-  const pixelRatio = () => Math.min(window.devicePixelRatio || 1, touchDevice ? 1.5 : 2);
+  // Phones have the least graphics memory and the smallest screens, so they get packed copies of the room and draw
+  // at 1.5 pixels per point at most.
+  const phone = wantsPhoneCopies(window.location.search, touchDevice);
+  const pixelRatio = () => Math.min(window.devicePixelRatio || 1, phone ? 1.5 : 2);
 
   /** A tall, narrow screen sees too little to either side, so it gets a wider view. */
   const fitFov = (fov: number): number => {
@@ -215,6 +223,8 @@ async function boot(): Promise<void> {
   renderer.toneMapping = THREE.NoToneMapping;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  // What shows through glass is drawn a second time, with four samples a pixel. Half the size is plenty on a phone.
+  if (phone) renderer.transmissionResolutionScale = 0.5;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x14110e);
@@ -240,6 +250,13 @@ async function boot(): Promise<void> {
   dracoLoader.setDecoderPath('./draco/');
   const gltfLoader = new GLTFLoader();
   gltfLoader.setDRACOLoader(dracoLoader);
+  let ktx2Loader: KTX2Loader | null = null;
+  if (phone) {
+    const { KTX2Loader } = await import('three/examples/jsm/loaders/KTX2Loader.js');
+    ktx2Loader = new KTX2Loader().detectSupport(renderer);
+    gltfLoader.setKTX2Loader(ktx2Loader);
+    for (const [name, url] of Object.entries(manifest.lightmaps)) manifest.lightmaps[name] = phoneCopy(url);
+  }
 
   const flyRig = new FlyVisualRig();
   const lizardRig = new LizardVisualRig();
@@ -256,8 +273,8 @@ async function boot(): Promise<void> {
       lightPart = done / total;
       showDownload('LOADING SUNLIT LIGHTING...');
     }),
-    gltfLoader.loadAsync('./models/loft.glb', (evt) => {
-      roomPart = Math.min(1, evt.loaded / (evt.total || LOFT_BYTES));
+    gltfLoader.loadAsync(phone ? phoneCopy('./models/loft.glb') : './models/loft.glb', (evt) => {
+      roomPart = Math.min(1, evt.loaded / (evt.total || (phone ? LOFT_PHONE_BYTES : LOFT_BYTES)));
       showDownload('BUILDING DESIGNER LOFT...');
     }),
     flyRig.load(gltfLoader),
@@ -271,6 +288,7 @@ async function boot(): Promise<void> {
   envTexRaw.dispose();
   pmrem.dispose();
   dracoLoader.dispose();
+  ktx2Loader?.dispose();
 
   const sunDir = new THREE.Vector3(...manifest.sun.direction).normalize();
   scene.add(createGoldenSkyDome(sunDir));
@@ -386,7 +404,11 @@ async function boot(): Promise<void> {
   let calloutText = '';
   let calloutGreen = false;
   let calloutUntil = 0;
-  let caughtModalDelay = 0;
+  /** Seconds until the panel that ends a flight comes up. */
+  let endModalDelay = 0;
+  let bestBeforeMs: number | null = null;
+  /** Rex was outside the picture when his tongue came out. */
+  let struckUnseen = false;
   let lastSnackPipSig = '';
   let qaCameraOverride: { pos: Vec3Tuple; target: Vec3Tuple; fov?: number } | null = null;
 
@@ -427,11 +449,15 @@ async function boot(): Promise<void> {
     reticle.classList.add('hidden');
     waypointPip.classList.add('hidden');
 
+    // After a flight the big button already starts the next one.
+    modalRetryBtn.classList.toggle('hidden', kind !== 'paused');
+    modalOverlay.classList.toggle('won', kind === 'escaped');
+
     if (kind === 'paused') {
       modalBadge.textContent = 'PAUSED';
       modalTitle.textContent = 'FLIGHT PAUSED';
       modalSubtitle.textContent = touch
-        ? 'Left thumb flies, right thumb turns. Dash gets you past his tongue.'
+        ? 'Left thumb flies where you aim, right thumb aims. Dash gets you past his tongue.'
         : 'The mouse turns, W A S D flies. Shift or right-click is the Buzz-Dash.';
       modalStats.classList.add('hidden');
       modalPrimaryBtn.textContent = 'RESUME';
@@ -439,10 +465,10 @@ async function boot(): Promise<void> {
       modalBadge.textContent = 'GULP!';
       modalBadge.classList.add('caught');
       modalTitle.textContent = 'SNATCHED BY REX!';
-      modalSubtitle.textContent =
-        sim.stats.windowUnlocked
-          ? `So close to the window! When his throat glows orange, ${touch ? 'tap Dash' : 'press Shift'} right before he snaps.`
-          : `When Rex crouches and his throat glows orange, ${touch ? 'tap Dash' : 'press Shift'} to burst past his tongue!`;
+      modalSubtitle.textContent = caughtReason(
+        { jaws: sim.caughtInJaws, unseen: struckUnseen, stamina: sim.fly.stamina, sinceDash: sim.sinceDash },
+        touch,
+      );
       modalStats.classList.remove('hidden');
       statTime.textContent = formatTime(sim.stats.elapsedSec);
       statScore.textContent = sim.stats.score.toLocaleString();
@@ -451,18 +477,18 @@ async function boot(): Promise<void> {
           ? `${sim.stats.snacksEaten}/${sim.stats.snacksRequired}`
           : String(sim.stats.snacksEaten);
       statDodges.textContent = String(sim.stats.closeCalls);
-      modalPrimaryBtn.textContent = 'FLY AGAIN';
+      modalPrimaryBtn.innerHTML = 'FLY AGAIN<span class="for-keys"> [R]</span>';
     } else {
       modalBadge.textContent = `ESCAPED · ${sim.stats.medal} MEDAL`;
       modalBadge.classList.add('escaped');
       modalTitle.textContent = 'OUT INTO THE SUN!';
-      modalSubtitle.textContent = 'You outflew Rex’s sticky tongue and escaped the sunlit loft!';
+      modalSubtitle.textContent = escapeNote(sim.stats.medal, sim.stats.elapsedSec, sim.stats.closeCalls, bestBeforeMs);
       modalStats.classList.remove('hidden');
       statTime.textContent = formatTime(sim.stats.elapsedSec);
       statScore.textContent = sim.stats.score.toLocaleString();
       statSnacks.textContent = `${sim.stats.snacksEaten}/${sim.stats.snacksRequired}`;
       statDodges.textContent = String(sim.stats.closeCalls);
-      modalPrimaryBtn.textContent = 'PLAY AGAIN';
+      modalPrimaryBtn.innerHTML = 'FLY AGAIN<span class="for-keys"> [R]</span>';
     }
     syncLabels();
   };
@@ -480,7 +506,10 @@ async function boot(): Promise<void> {
     audio.setActive(true);
 
     screenState = 'playing';
-    caughtModalDelay = 0;
+    endModalDelay = 0;
+    struckUnseen = false;
+    markedSnack = null;
+    mark = null;
     lastSnackPipSig = '';
     titleOverlay.classList.add('hidden');
     modalOverlay.classList.add('hidden');
@@ -621,6 +650,23 @@ async function boot(): Promise<void> {
     waypointName = ''; // Its size may have changed with the layout.
   });
 
+  // The camera glides to where a flight ends, so the player sees where Rex was, or the way out.
+  const viewTarget = new THREE.Vector3();
+  const endFlight = (how: 'caught' | 'escaped', panelIn: number) => {
+    screenState = how;
+    endModalDelay = panelIn;
+    calloutUntil = 0;
+    camera.getWorldDirection(viewTarget).multiplyScalar(2.2).add(camera.position);
+    reticle.classList.add('hidden');
+    waypointPip.classList.add('hidden');
+  };
+  const glideTo = (x: number, y: number, z: number, at: Vec3Tuple, share: number) => {
+    camera.position.lerp(endCam.set(x, y, z), share);
+    camera.up.set(0, 1, 0);
+    camera.lookAt(viewTarget.lerp(endCam.set(...at), share));
+  };
+  const endCam = new THREE.Vector3();
+
   // Event Dispatcher -> ElevenLabs Audio, Particles, Callouts & OWA Leaderboard
   const handleSimEvents = (events: SimEvent[]) => {
     const rightX = Math.cos(sim.fly.yaw);
@@ -665,6 +711,7 @@ async function boot(): Promise<void> {
         case 'tongue_snap': {
           const r = panFor(ev.position);
           audio.playTongueSnap(r.pan, r.dist);
+          struckUnseen = !rexOnScreen;
           break;
         }
         case 'warning_shot':
@@ -684,8 +731,7 @@ async function boot(): Promise<void> {
           break;
         case 'fly_caught':
           audio.playCaught();
-          screenState = 'caught';
-          caughtModalDelay = 0.82;
+          endFlight('caught', 0.82);
           if (sim.stats.mode === 'endless') {
             const best = loadNumber(STORAGE_BEST_ENDLESS) ?? 0;
             if (sim.stats.score > best) saveNumber(STORAGE_BEST_ENDLESS, sim.stats.score);
@@ -695,13 +741,13 @@ async function boot(): Promise<void> {
         case 'fly_escaped': {
           audio.playEscapeWin();
           audio.setActive(false);
-          screenState = 'escaped';
+          endFlight('escaped', 1.4);
+          interactables.triggerBurst(sim.fly.position, 0xfff3b8);
           const ms = Math.round(sim.stats.elapsedSec * 1000);
-          const bestMs = loadNumber(STORAGE_BEST_ESCAPE_MS);
-          if (!bestMs || ms < bestMs) saveNumber(STORAGE_BEST_ESCAPE_MS, ms);
+          bestBeforeMs = loadNumber(STORAGE_BEST_ESCAPE_MS);
+          if (!bestBeforeMs || ms < bestBeforeMs) saveNumber(STORAGE_BEST_ESCAPE_MS, ms);
           submitOwaScore(ms, 'ms', 'escape-time');
           submitOwaScore(sim.stats.score, 'pts', 'escape-score');
-          showModal('escaped');
           break;
         }
       }
@@ -712,7 +758,12 @@ async function boot(): Promise<void> {
   const tmpProj = new THREE.Vector3();
   let waypointName = '';
   let waypointHalf = 60;
-  const updateHud = () => {
+  let markedSnack: SnackItem | null = null;
+  let mark: { name: string; position: Vec3Tuple } | null = null;
+  let markSwapAt = 0;
+  let rexOnScreen = true;
+  let arrowTurn = 0;
+  const updateHud = (dt: number) => {
     hudModeTag.textContent = sim.stats.mode === 'escape' ? 'ESCAPE RUN' : 'ENDLESS SWARM';
     hudSnacksLabel.textContent =
       sim.stats.mode === 'escape'
@@ -755,7 +806,10 @@ async function boot(): Promise<void> {
     const liz = sim.lizard;
     const isAiming = liz.aiState === 'AIM_LOCK' || liz.aiState === 'TONGUE_EXTEND';
     hudThreat.classList.remove('safe', 'near', 'strike');
-    if (isAiming) {
+    if (screenState === 'escaped') {
+      hudThreat.classList.add('safe');
+      setLabel(hudThreatText, 'REX WATCHES YOU GO', 'gone');
+    } else if (isAiming) {
       hudThreat.classList.add('strike');
       setLabel(hudThreatText, touch ? 'TONGUE LOCK! TAP DASH!' : 'TONGUE LOCK! PRESS SHIFT!', 'strike');
     } else if (sim.waiting) {
@@ -770,6 +824,20 @@ async function boot(): Promise<void> {
     }
 
     reticleWarnRing.classList.toggle('active', isAiming);
+
+    // Most strikes start behind the player, so an arrow shows which way to turn to see him.
+    tmpProj.set(...liz.mouthPos).project(camera);
+    rexOnScreen = Math.abs(tmpProj.x) < 1 && Math.abs(tmpProj.y) < 1 && tmpProj.z < 1;
+    const pointAtRex = screenState === 'playing' && !sim.waiting && !rexOnScreen && (isAiming || liz.distToFly < 3.4);
+    if (pointAtRex) {
+      const { right, up } = turnToSee(sim.fly.yaw, sim.fly.pitch, sim.fly.position, liz.mouthPos);
+      const off = Math.atan2(right, up) - arrowTurn;
+      const share = rexArrow.classList.contains('hidden') ? 1 : 1 - Math.exp(-14 * dt);
+      arrowTurn += Math.atan2(Math.sin(off), Math.cos(off)) * share;
+      rexArrow.style.transform = `rotate(${arrowTurn.toFixed(3)}rad)`;
+      rexArrow.classList.toggle('strike', isAiming);
+    }
+    rexArrow.classList.toggle('hidden', !pointAtRex);
     staminaFill.style.transform = `scaleX(${sim.fly.stamina.toFixed(3)})`;
     touchDashFill.style.transform = `scaleY(${sim.fly.stamina.toFixed(3)})`;
     touchDash.classList.toggle('now', isAiming && sim.fly.stamina >= FLY_DASH_COST);
@@ -786,31 +854,20 @@ async function boot(): Promise<void> {
 
     mouseLockHint.classList.toggle('hidden', touch || sim.waiting || screenState !== 'playing' || input.isPointerLocked() || Boolean(qaCameraOverride));
 
-    // Screen-space objective pip: points to Escape Window if unlocked, else nearest active Snack
-    let targetPos: Vec3Tuple | null = null;
-    let targetName = '';
-    let isEscape = false;
-
-    if (sim.stats.mode === 'escape' && sim.stats.windowUnlocked) {
-      targetPos = ESCAPE_WINDOW_POS;
-      targetName = 'ESCAPE WINDOW';
-      isEscape = true;
-    } else {
-      let bestDist = Infinity;
-      for (const s of sim.snacks) {
-        if (s.collected) continue;
-        const d = Math.hypot(
-          s.position[0] - sim.fly.position[0],
-          s.position[1] - sim.fly.position[1],
-          s.position[2] - sim.fly.position[2],
-        );
-        if (d < bestDist) {
-          bestDist = d;
-          targetPos = s.position;
-          targetName = s.label;
-        }
-      }
-    }
+    // Screen-space objective pip: points to the Escape Window if unlocked, else to a snack Rex is not sitting beside.
+    // It fades out before it moves to another target.
+    const isEscape = sim.stats.mode === 'escape' && sim.stats.windowUnlocked;
+    markedSnack = pickMarkedSnack(sim.snacks, sim.fly.position, liz.position, markedSnack);
+    const next = isEscape
+      ? { name: 'ESCAPE WINDOW', position: ESCAPE_WINDOW_POS }
+      : markedSnack && { name: markedSnack.label, position: markedSnack.position };
+    if (next?.name === mark?.name) markSwapAt = 0;
+    else if (!mark || (markSwapAt > 0 && elapsedClock >= markSwapAt)) {
+      mark = next;
+      markSwapAt = 0;
+    } else if (markSwapAt === 0) markSwapAt = elapsedClock + 0.24;
+    const targetPos = mark?.position;
+    const targetName = mark?.name ?? '';
 
     if (targetPos && screenState === 'playing') {
       const dist = Math.hypot(
@@ -842,8 +899,8 @@ async function boot(): Promise<void> {
       sy = Math.max(top, Math.min(bottom, sy));
       waypointPip.style.left = `${sx.toFixed(1)}px`;
       waypointPip.style.top = `${sy.toFixed(1)}px`;
-      waypointPip.classList.toggle('escape', isEscape);
-      waypointPip.classList.remove('hidden');
+      waypointPip.classList.toggle('escape', targetPos === ESCAPE_WINDOW_POS);
+      waypointPip.classList.toggle('hidden', markSwapAt > 0);
       waypointLabel.textContent = `${targetName} · ${dist.toFixed(1)}M`;
     } else {
       waypointPip.classList.add('hidden');
@@ -997,8 +1054,8 @@ async function boot(): Promise<void> {
         sim.stats.score = 1250;
         sim.stats.elapsedSec = 31.4;
         sim.stats.outcome = 'caught';
-        screenState = 'caught';
-        caughtModalDelay = 0;
+        struckUnseen = true; // The longest loss reason, so a picture shows whether it fits.
+        endFlight('caught', 0);
         showModal('caught');
       }
     },
@@ -1067,18 +1124,18 @@ async function boot(): Promise<void> {
       flyRig.update(sim.fly, elapsedClock, true);
       lizardRig.update(sim.lizard, sim.fly.position, elapsedClock);
       interactables.update(sim.snacks, false, elapsedClock, dt);
-    } else if (screenState === 'playing' || screenState === 'caught') {
+    } else if (screenState !== 'paused') {
       const sample = screenState === 'playing'
         ? input.sample(dt)
         : { yawDelta: 0, pitchDelta: 0, forward: 0, strafe: 0, vertical: 0, dashPressed: false };
       const events = sim.step(dt, sample);
       handleSimEvents(events);
 
-      if (screenState === 'caught' && caughtModalDelay > 0) {
-        caughtModalDelay -= dt;
-        if (caughtModalDelay <= 0) {
+      if ((screenState === 'caught' || screenState === 'escaped') && endModalDelay > 0) {
+        endModalDelay -= dt;
+        if (endModalDelay <= 0) {
           audio.setActive(false);
-          showModal('caught');
+          showModal(screenState);
         }
       }
 
@@ -1091,11 +1148,15 @@ async function boot(): Promise<void> {
         const liz = sim.lizard;
         const m = liz.mouthPos;
         const sideYaw = liz.yaw + 0.55;
-        camera.position.set(m[0] + Math.sin(sideYaw) * 0.95, m[1] + 0.36, m[2] + Math.cos(sideYaw) * 0.95);
-        camera.lookAt(m[0], m[1] + 0.04, m[2]);
+        glideTo(m[0] + Math.sin(sideYaw) * 0.95, m[1] + 0.36, m[2] + Math.cos(sideYaw) * 0.95, [m[0], m[1] + 0.04, m[2]], 1 - Math.exp(-12 * dt));
         smoothFov += (56 - smoothFov) * Math.min(1, dt * 6);
         camera.fov = smoothFov;
         camera.updateProjectionMatrix();
+        flyRig.update(sim.fly, elapsedClock, true);
+      } else if (screenState === 'escaped') {
+        // Stay at the window and watch the fly get out.
+        const [wx, wy, wz] = ESCAPE_WINDOW_POS;
+        glideTo(wx - 0.25, wy - 0.1, wz - 1.15, sim.fly.position, 1 - Math.exp(-3.5 * dt));
         flyRig.update(sim.fly, elapsedClock, true);
       } else if (cameraView === 'third-person') {
         const aim = getFlyAimDirection(sim.fly.yaw, sim.fly.pitch);
@@ -1138,9 +1199,9 @@ async function boot(): Promise<void> {
 
       lizardRig.update(sim.lizard, sim.fly.position, elapsedClock);
       interactables.update(sim.snacks, sim.stats.windowUnlocked, elapsedClock, dt);
-      updateHud();
+      updateHud(dt);
     } else {
-      // Paused or Escaped: keep rendering static sunlit loft
+      // Paused: keep rendering static sunlit loft
       flyRig.update(sim.fly, elapsedClock, cameraView === 'third-person');
       lizardRig.update(sim.lizard, sim.fly.position, elapsedClock);
       interactables.update(sim.snacks, sim.stats.windowUnlocked, elapsedClock, dt);
@@ -1159,7 +1220,7 @@ async function boot(): Promise<void> {
       dt,
       dashAmount,
       danger,
-      targetExposure: screenState === 'title' ? 1.18 : 1.15,
+      targetExposure: screenState === 'title' ? 1.18 : screenState === 'escaped' ? 1.9 : 1.15,
     });
   }
 

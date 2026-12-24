@@ -40,6 +40,8 @@ On a phone or tablet the left thumb flies, the right thumb turns and aims, and t
 
 The clock and Rex wait for your first move. He warms up with you: until the third snack he strikes slower, reaches less far and rests longer. A player who has never dodged a strike gets one that misses on purpose.
 
+The marker leads to the nearest snack that Rex is not sitting beside, or to the nearest of all when he guards every one that is left. When he is near and out of view, a small arrow at the crosshair points at him, and it turns red while he takes aim.
+
 ## Tech Stack
 
 - **Three.js + WebGL2** with **Blender 4.4 Cycles Metal GPU** path-traced HDR GI lightmaps (`4× 2048×2048` WebP atlases), Lagarde/Frostbite specular occlusion, 360° indoor reflection probe (`env_loft.hdr`), calibrated real-time sunlight & shadows, volumetric sunbeams, and Blender AgX Punchy filmic post-processing.
@@ -55,6 +57,13 @@ npm test          # Runs the headless flight, steering, lizard AI, touch stick &
 npm run typecheck # Strict TypeScript check
 npm run dev       # Launch Vite dev server on http://localhost:5203
 npm run build     # Production build to ./dist
+```
+
+Phones get their own copies of the room and its baked light (`*.phone.glb`, `*.phone.webp`), chosen by `(pointer: coarse)`. Add `?phone=1` or `?phone=0` to the address to force either. After a change to `loft.glb` or an `lm_*.webp`, make the copies again and put the size it prints into `LOFT_PHONE_BYTES`:
+
+```bash
+npm install --no-save ktx2-encoder@0.6.0 sharp@0.35.6
+node scripts/pack_phone_copies.mjs
 ```
 
 To rebuild the Blender creature rigs or Cycles lightmaps (requires Blender 4.4+):
