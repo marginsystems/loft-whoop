@@ -4,7 +4,7 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import type { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { REMIX } from './remix.config.ts';
-import type { CameraViewMode, GameMode, LoftManifest, SimEvent, SnackItem, Vec3Tuple } from './types.ts';
+import type { CameraViewMode, GameMode, GameSessionStats, LoftManifest, SimEvent, SnackItem, Vec3Tuple } from './types.ts';
 import { applyCyclesLightmapsToLoft, loadCyclesLightMaps } from './render/lightmap-material.ts';
 import { buildLoftBounceScene } from './render/loft-bounce-scene.ts';
 import { createLoftBounceController } from './render/loft-bounce.ts';
@@ -16,6 +16,7 @@ import { LoftInteractablesVisuals } from './render/loft-interactables.ts';
 import { turnToSee } from './game/bearing.ts';
 import { phoneCopy, wantsPhoneCopies } from './render/phone.ts';
 import { FlyInputController } from './game/fly-input.ts';
+import { arcadeScores } from './game/arcade-scores.ts';
 import { caughtReason, escapeNote } from './game/results.ts';
 import { installTouchControls } from './game/touch-controls.ts';
 import { setLabel } from './ui/label.ts';
@@ -27,7 +28,7 @@ import { computeMouthPos, ESCAPE_WINDOW_POS, FlyVsLizardSim, pickMarkedSnack } f
 declare global {
   interface Window {
     OWA?: {
-      score?: (value: number, opts?: { unit?: string; board?: string }) => void;
+      score?: (value: number, opts?: { unit?: string; board?: string; checkpoint?: boolean }) => void;
       open?: (url: string) => boolean;
     };
     __BUZZ_OUT__?: Record<string, unknown>;
@@ -54,9 +55,9 @@ function formatTime(sec: number): string {
   return `${String(mins).padStart(2, '0')}:${rem < 10 ? '0' : ''}${rem.toFixed(1)}`;
 }
 
-function submitOwaScore(value: number, unit: 'ms' | 'pts', board: string): void {
+function submitOwaScores(event: SimEvent['type'], stats: GameSessionStats): void {
   try {
-    window.OWA?.score?.(Math.round(value), { unit, board });
+    for (const { value, ...opts } of arcadeScores(event, stats)) window.OWA?.score?.(value, opts);
   } catch {
     // Ignore outside Open Web Arcade host
   }
@@ -692,6 +693,7 @@ async function boot(): Promise<void> {
     };
 
     for (const ev of events) {
+      submitOwaScores(ev.type, sim.stats);
       switch (ev.type) {
         case 'snack_eat':
           audio.playSnackEat(sim.stats.combo);
@@ -700,7 +702,6 @@ async function boot(): Promise<void> {
           if (sim.stats.mode === 'endless') {
             const best = loadNumber(STORAGE_BEST_ENDLESS) ?? 0;
             if (sim.stats.score > best) saveNumber(STORAGE_BEST_ENDLESS, sim.stats.score);
-            submitOwaScore(sim.stats.score, 'pts', 'endless');
           }
           break;
         case 'fly_dash':
@@ -746,7 +747,6 @@ async function boot(): Promise<void> {
           if (sim.stats.mode === 'endless') {
             const best = loadNumber(STORAGE_BEST_ENDLESS) ?? 0;
             if (sim.stats.score > best) saveNumber(STORAGE_BEST_ENDLESS, sim.stats.score);
-            submitOwaScore(sim.stats.score, 'pts', 'endless');
           }
           break;
         case 'fly_escaped': {
@@ -757,8 +757,6 @@ async function boot(): Promise<void> {
           const ms = Math.round(sim.stats.elapsedSec * 1000);
           bestBeforeMs = loadNumber(STORAGE_BEST_ESCAPE_MS);
           if (!bestBeforeMs || ms < bestBeforeMs) saveNumber(STORAGE_BEST_ESCAPE_MS, ms);
-          submitOwaScore(ms, 'ms', 'escape-time');
-          submitOwaScore(sim.stats.score, 'pts', 'escape-score');
           break;
         }
       }
