@@ -220,4 +220,4 @@ node ../openwebarcade.mjs check dist --remix-of loft-whoop
 
 ## Credit
 
-`LICENSE` (MIT), `ASSETS.md` and every copyright line stay as they are, also when a model they name is no longer used. Both files go into the build, as step 1 of the check says. You may add a part of your own at the end of `ASSETS.md`, with your name, what you changed, and the source of any file you added.
+`LICENSE` (MIT), `ASSETS.md` and every copyright line stay as they are, also when a model they name is no longer used. Both files go into the build, as step 1 of the check says. You may add a part of your own at the end of `ASSETS.md`, with your name, what you changed, and the source of any file you added. Please also keep the "Built by Mergestorm" line on the title screen (`#maker` in `index.html`) and add your own name beside it; the license does not require this, it is a request.

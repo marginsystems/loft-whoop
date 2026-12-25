@@ -28,6 +28,7 @@ declare global {
   interface Window {
     OWA?: {
       score?: (value: number, opts?: { unit?: string; board?: string }) => void;
+      open?: (url: string) => boolean;
     };
     __BUZZ_OUT__?: Record<string, unknown>;
   }
@@ -586,6 +587,11 @@ async function boot(): Promise<void> {
     });
   });
   playBtn.addEventListener('click', () => startGame(selectedMode));
+  // The arcade's frame blocks new tabs, so its own script opens the address there. If it does not, the plain link works.
+  const maker = document.querySelector<HTMLAnchorElement>('#maker');
+  maker?.addEventListener('click', (e) => {
+    if (window.OWA?.open?.(maker.href)) e.preventDefault();
+  });
   btnHudCam.addEventListener('click', () => {
     cameraView = cameraView === 'third-person' ? 'first-person' : 'third-person';
     syncLabels();

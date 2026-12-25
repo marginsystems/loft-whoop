@@ -678,6 +678,22 @@ body.touch .for-touch {
   cursor: wait;
 }
 
+/* The studio line, in the foot of the title card. A shade darker than .badge-best, which is too pale in the button's shadow. */
+.maker {
+  display: block;
+  width: max-content;
+  margin: 12px auto -8px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: #6e4c20;
+  text-decoration: none;
+}
+
+.maker:hover {
+  color: #1d150c;
+}
+
 .overlay.modal-layout {
   align-items: center;
   justify-content: center;
@@ -1059,6 +1075,10 @@ body.touch .hud-bc {
     margin-bottom: 10px;
   }
 
+  .maker {
+    margin: 10px auto -6px;
+  }
+
   .overlay.modal-layout {
     padding: 12px;
   }
@@ -1152,6 +1172,10 @@ body.touch .hud-bc {
     padding: 11px 12px;
     font-size: 13px;
   }
+
+  .maker {
+    margin: 8px auto -4px;
+  }
 }
 
 @media (max-height: 300px) {
@@ -1161,7 +1185,16 @@ body.touch .hud-bc {
   }
 
   .title-panel {
+    position: relative;
     padding: 8px 12px 10px;
+  }
+
+  /* No room below the button, so the studio line stands to the right of the title. */
+  .maker {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    margin: 0;
   }
 
   /* No room for the story and the controls. The controls win. */
@@ -1226,6 +1259,12 @@ body.touch .hud-bc {
     height: 64px;
     right: max(12px, env(safe-area-inset-right));
     bottom: max(12px, env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-height: 300px) and (max-width: 320px) {
+  .maker {
+    display: none;
   }
 }
 
