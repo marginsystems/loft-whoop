@@ -7,14 +7,15 @@ import { REMIX } from './remix.config.ts';
 import type { CameraViewMode, GameMode, GameSessionStats, LoftManifest, SimEvent, SnackItem, Vec3Tuple } from './types.ts';
 import { applyCyclesLightmapsToLoft, loadCyclesLightMaps } from './render/lightmap-material.ts';
 import { buildLoftBounceScene } from './render/loft-bounce-scene.ts';
-import { createLoftBounceController } from './render/loft-bounce.ts';
-import { createGoldenSkyDome, createLoftAtmosphere } from './render/atmosphere.ts';
-import { createCinemaPostPipeline } from './render/post-pipeline.ts';
+import { createLoftBounceController, type LoftBounceController } from './render/loft-bounce.ts';
+import { createGoldenSkyDome, createLoftAtmosphere, type LoftAtmosphere } from './render/atmosphere.ts';
+import { createCinemaPostPipeline, type CinemaPostPipeline } from './render/post-pipeline.ts';
 import { FlyVisualRig } from './render/fly-rig.ts';
 import { LizardVisualRig } from './render/lizard-rig.ts';
 import { LoftInteractablesVisuals } from './render/loft-interactables.ts';
 import { turnToSee } from './game/bearing.ts';
-import { phoneCopy, wantsPhoneCopies } from './render/phone.ts';
+import { phoneCopy, sunShadowMapSize, wantsPhoneCopies } from './render/phone.ts';
+import { createFrameLifecycle, disposeSceneResources, loseWebGLContext } from './render/lifecycle.ts';
 import { FlyInputController } from './game/fly-input.ts';
 import { arcadeScores } from './game/arcade-scores.ts';
 import { caughtReason, escapeNote } from './game/results.ts';
@@ -241,26 +242,117 @@ async function boot(): Promise<void> {
   camera.rotation.order = 'YXZ';
   scene.add(camera);
 
+  const teardown = {
+    bounce: null as LoftBounceController | null,
+    post: null as CinemaPostPipeline | null,
+    atmosphere: null as LoftAtmosphere | null,
+    audio: null as FlyAudioEngine | null,
+    input: null as FlyInputController | null,
+    pmrem: null as THREE.PMREMGenerator | null,
+    dracoLoader: null as DRACOLoader | null,
+    ktx2Loader: null as KTX2Loader | null,
+    envRT: null as THREE.WebGLRenderTarget | null,
+    lightmaps: null as Record<string, THREE.Texture> | null,
+    sunLight: null as THREE.DirectionalLight | null,
+  };
+
+  let pauseGameplayIfPlaying: (() => void) | null = null;
+  let tickFrame: ((dt: number) => void) | null = null;
+
+  const onContextLost = (e: Event): void => lifecycle.handleContextLost(e);
+  const onContextRestored = (): void => lifecycle.handleContextRestored();
+  const onVisibilityChange = (): void => lifecycle.handleVisibilityChange(document.hidden);
+  const onPageShow = (e: PageTransitionEvent): void => {
+    if (e.persisted && !document.hidden) lifecycle.handleVisibilityChange(false);
+  };
+  const onPageHide = (e: PageTransitionEvent): void => lifecycle.handlePageHide(e);
+  const onBeforeUnload = (): void => lifecycle.dispose();
+
+  const disposeAll = (): void => {
+    canvas.removeEventListener('webglcontextlost', onContextLost);
+    canvas.removeEventListener('webglcontextrestored', onContextRestored);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    window.removeEventListener('pageshow', onPageShow);
+    window.removeEventListener('pagehide', onPageHide);
+    window.removeEventListener('beforeunload', onBeforeUnload);
+
+    teardown.bounce?.dispose();
+    teardown.bounce = null;
+    teardown.post?.dispose();
+    teardown.post = null;
+    teardown.atmosphere?.dispose();
+    teardown.atmosphere = null;
+    teardown.audio?.dispose();
+    teardown.audio = null;
+    teardown.input?.dispose();
+    teardown.input = null;
+    teardown.pmrem?.dispose();
+    teardown.pmrem = null;
+    teardown.dracoLoader?.dispose();
+    teardown.dracoLoader = null;
+    teardown.ktx2Loader?.dispose();
+    teardown.ktx2Loader = null;
+    teardown.envRT?.dispose();
+    teardown.envRT = null;
+    if (teardown.lightmaps) {
+      for (const tex of Object.values(teardown.lightmaps)) tex.dispose();
+      teardown.lightmaps = null;
+    }
+    teardown.sunLight = null;
+
+    disposeSceneResources(scene);
+    renderer.dispose();
+    loseWebGLContext(renderer);
+  };
+
+  const lifecycle = createFrameLifecycle({
+    phone,
+    initialHidden: document.hidden,
+    requestFrame: (cb) => window.requestAnimationFrame(cb),
+    cancelFrame: (id) => window.cancelAnimationFrame(id),
+    now: () => performance.now(),
+    onFrame: (dt) => tickFrame?.(dt),
+    onHide: () => pauseGameplayIfPlaying?.(),
+    onContextLost: () => pauseGameplayIfPlaying?.(),
+    onContextRestored: () => {
+      if (teardown.sunLight) renderer.shadowMap.needsUpdate = true;
+    },
+    onReload: () => window.location.reload(),
+    onDispose: disposeAll,
+  });
+
+  canvas.addEventListener('webglcontextlost', onContextLost);
+  canvas.addEventListener('webglcontextrestored', onContextRestored);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  window.addEventListener('pageshow', onPageShow);
+  window.addEventListener('pagehide', onPageHide);
+  window.addEventListener('beforeunload', onBeforeUnload);
+
   // 2. Stream Manifest, Cycles Lightmaps, Loft GLB, Fly GLB, Lizard GLB & ElevenLabs Audio in Parallel!
   setProgress(10, 'LOADING SUNLIT LOFT...');
   const manifestRes = await fetch('./loft_manifest.json');
   const manifest = (await manifestRes.json()) as LoftManifest;
+  if (lifecycle.getState().disposed) return;
 
   // Start async Web Worker bounce lightfield bake in parallel with asset streaming
   const bounce = createLoftBounceController(buildLoftBounceScene(manifest));
-  window.addEventListener('beforeunload', () => bounce.dispose());
+  teardown.bounce = bounce;
 
   const pmrem = new THREE.PMREMGenerator(renderer);
+  teardown.pmrem = pmrem;
   pmrem.compileEquirectangularShader();
   const hdrLoader = new HDRLoader();
   const dracoLoader = new DRACOLoader();
+  teardown.dracoLoader = dracoLoader;
   dracoLoader.setDecoderPath('./draco/');
   const gltfLoader = new GLTFLoader();
   gltfLoader.setDRACOLoader(dracoLoader);
   let ktx2Loader: KTX2Loader | null = null;
   if (phone) {
     const { KTX2Loader } = await import('three/examples/jsm/loaders/KTX2Loader.js');
+    if (lifecycle.getState().disposed) return;
     ktx2Loader = new KTX2Loader().detectSupport(renderer);
+    teardown.ktx2Loader = ktx2Loader;
     gltfLoader.setKTX2Loader(ktx2Loader);
     for (const [name, url] of Object.entries(manifest.lightmaps)) manifest.lightmaps[name] = phoneCopy(url);
   }
@@ -268,6 +360,7 @@ async function boot(): Promise<void> {
   const flyRig = new FlyVisualRig();
   const lizardRig = new LizardVisualRig();
   const audio = new FlyAudioEngine();
+  teardown.audio = audio;
 
   // The lighting and the room arrive side by side, so both add to one bar that only moves forward.
   let lightPart = 0;
@@ -289,13 +382,29 @@ async function boot(): Promise<void> {
     audio.preload(),
   ]);
 
+  if (lifecycle.getState().disposed) {
+    envTexRaw.dispose();
+    for (const tex of Object.values(lightmaps)) tex.dispose();
+    disposeSceneResources(loftGltf.scene);
+    disposeSceneResources(flyRig.group);
+    disposeSceneResources(flyRig.trailGroup);
+    disposeSceneResources(lizardRig.group);
+    disposeSceneResources(lizardRig.tongueGroup);
+    return;
+  }
+
   envTexRaw.mapping = THREE.EquirectangularReflectionMapping;
   const envRT = pmrem.fromEquirectangular(envTexRaw);
+  teardown.envRT = envRT;
+  teardown.lightmaps = lightmaps;
   scene.environment = envRT.texture;
   envTexRaw.dispose();
   pmrem.dispose();
+  teardown.pmrem = null;
   dracoLoader.dispose();
+  teardown.dracoLoader = null;
   ktx2Loader?.dispose();
+  teardown.ktx2Loader = null;
 
   const sunDir = new THREE.Vector3(...manifest.sun.direction).normalize();
   scene.add(createGoldenSkyDome(sunDir));
@@ -313,7 +422,8 @@ async function boot(): Promise<void> {
   sunLight.target.position.set(-0.3, 0.9, 0.0);
   sunLight.position.copy(sunLight.target.position).addScaledVector(sunDir, 15.0);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(2048, 2048);
+  const shadowSize = sunShadowMapSize(phone);
+  sunLight.shadow.mapSize.set(shadowSize, shadowSize);
   sunLight.shadow.camera.near = 2.5;
   sunLight.shadow.camera.far = 28.0;
   sunLight.shadow.camera.left = -6.8;
@@ -323,6 +433,7 @@ async function boot(): Promise<void> {
   sunLight.shadow.bias = -0.00025;
   sunLight.shadow.normalBias = 0.012;
   sunLight.shadow.radius = 2.0;
+  teardown.sunLight = sunLight;
   scene.add(sunLight);
   scene.add(sunLight.target);
 
@@ -347,6 +458,7 @@ async function boot(): Promise<void> {
   scene.add(new THREE.HemisphereLight(0xfff1dc, 0x7d6348, 0.30));
 
   const atmosphere = createLoftAtmosphere(manifest, renderer.getPixelRatio());
+  teardown.atmosphere = atmosphere;
   scene.add(atmosphere.group);
 
   const interactables = new LoftInteractablesVisuals();
@@ -374,26 +486,33 @@ async function boot(): Promise<void> {
 
   // Pre-compile WebGL shaders at startup so pickups & strikes NEVER cause a frame stall!
   setProgress(92, 'WARMING SHADERS...');
-  renderer.compile(scene, camera);
+  if (!lifecycle.getState().contextLost) {
+    renderer.compile(scene, camera);
+  }
 
-  const post = createCinemaPostPipeline(renderer, scene, camera);
+  const post = createCinemaPostPipeline(renderer, scene, camera, phone);
+  teardown.post = post;
   const input = new FlyInputController(canvas);
+  teardown.input = input;
 
   // Draw everything once behind the loading screen, also what is hidden or out of view. The first seconds of a
   // flight then never wait for a material or a picture.
   setProgress(96, 'WARMING UP...');
   await new Promise((done) => setTimeout(done, 40));
-  const shown: Array<[THREE.Object3D, boolean, boolean]> = [];
-  scene.traverse((o) => {
-    if (o.visible && !o.frustumCulled) return;
-    shown.push([o, o.visible, o.frustumCulled]);
-    o.visible = true;
-    o.frustumCulled = false;
-  });
-  post.render({ time: 0, dt: 0.016, dashAmount: 0, danger: 0, targetExposure: 1.18 });
-  for (const [o, visible, culled] of shown) {
-    o.visible = visible;
-    o.frustumCulled = culled;
+  if (lifecycle.getState().disposed) return;
+  if (!lifecycle.getState().contextLost) {
+    const shown: Array<[THREE.Object3D, boolean, boolean]> = [];
+    scene.traverse((o) => {
+      if (o.visible && !o.frustumCulled) return;
+      shown.push([o, o.visible, o.frustumCulled]);
+      o.visible = true;
+      o.frustumCulled = false;
+    });
+    post.render({ time: 0, dt: 0.016, dashAmount: 0, danger: 0, targetExposure: 1.18 });
+    for (const [o, visible, culled] of shown) {
+      o.visible = visible;
+      o.frustumCulled = culled;
+    }
   }
 
   installTouchControls({
@@ -568,9 +687,9 @@ async function boot(): Promise<void> {
   };
 
   // Leaving the game pauses it: another tab, a locked phone, or Esc, which browsers keep for freeing the mouse.
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && screenState === 'playing') togglePause();
-  });
+  pauseGameplayIfPlaying = () => {
+    if (screenState === 'playing') togglePause();
+  };
   let mouseWasLocked = false;
   document.addEventListener('pointerlockchange', () => {
     const locked = document.pointerLockElement === canvas;
@@ -653,6 +772,7 @@ async function boot(): Promise<void> {
   });
 
   window.addEventListener('resize', () => {
+    if (lifecycle.getState().disposed) return;
     const pr = pixelRatio();
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
@@ -1075,16 +1195,12 @@ async function boot(): Promise<void> {
   syncLabels();
 
   // ==================== MAIN 60FPS ANIMATION LOOP ====================
-  let lastNow = performance.now();
   const safeCamVec = new THREE.Vector3();
   const lookTargetVec = new THREE.Vector3();
   let smoothFov = fitFov(65);
   let flying = false;
 
-  function tick(now: number): void {
-    requestAnimationFrame(tick);
-    const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
-    lastNow = now;
+  tickFrame = (dt: number): void => {
     elapsedClock += dt;
     if (flying !== (screenState === 'playing')) {
       flying = !flying;
@@ -1228,9 +1344,9 @@ async function boot(): Promise<void> {
       danger,
       targetExposure: screenState === 'title' ? 1.18 : screenState === 'escaped' ? 1.9 : REMIX.look.brightness,
     });
-  }
+  };
 
-  requestAnimationFrame(tick);
+  lifecycle.start();
 }
 
 boot().catch((err) => {

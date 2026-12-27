@@ -95,11 +95,14 @@ export class FlyAudioEngine {
   }
 
   private async decodeAll(): Promise<void> {
-    if (!this.ctx) return;
+    const ctx = this.ctx;
+    if (!ctx) return;
     for (const [key, ab] of this.rawBuffers.entries()) {
+      if (this.ctx !== ctx) return;
       if (this.decodedBuffers.has(key)) continue;
       try {
-        const decoded = await this.ctx.decodeAudioData(ab.slice(0));
+        const decoded = await ctx.decodeAudioData(ab.slice(0));
+        if (this.ctx !== ctx) return;
         this.decodedBuffers.set(key, decoded);
         if (key === 'ambience_loft' && this.active && !this.ambienceSource) {
           this.startAmbienceLoop();
@@ -253,5 +256,45 @@ export class FlyAudioEngine {
     g.connect(this.masterGain);
     osc.start(now);
     osc.stop(now + 0.08);
+  }
+
+  dispose(): void {
+    this.active = false;
+    try {
+      this.wingOsc1?.stop();
+    } catch {
+      // Already stopped
+    }
+    try {
+      this.wingOsc2?.stop();
+    } catch {
+      // Already stopped
+    }
+    try {
+      this.ambienceSource?.stop();
+    } catch {
+      // Already stopped
+    }
+    this.wingOsc1?.disconnect();
+    this.wingOsc2?.disconnect();
+    this.wingFilter?.disconnect();
+    this.wingGain?.disconnect();
+    this.ambienceSource?.disconnect();
+    this.ambienceGain?.disconnect();
+    this.masterGain?.disconnect();
+    this.wingOsc1 = null;
+    this.wingOsc2 = null;
+    this.wingFilter = null;
+    this.wingGain = null;
+    this.ambienceSource = null;
+    this.ambienceGain = null;
+    this.masterGain = null;
+    const ctx = this.ctx;
+    this.ctx = null;
+    if (ctx && ctx.state !== 'closed') {
+      void ctx.close().catch(() => {});
+    }
+    this.rawBuffers.clear();
+    this.decodedBuffers.clear();
   }
 }

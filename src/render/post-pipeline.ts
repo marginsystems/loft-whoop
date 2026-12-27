@@ -154,10 +154,46 @@ export interface CinemaPostPipeline {
   dispose: () => void;
 }
 
+/**
+ * Bloom pass input dimensions for a given framebuffer pixel size.
+ * Phones run bloom at half resolution to reduce mip-chain VRAM by 75%; desktop keeps full resolution.
+ */
+export function bloomResolution(width: number, height: number, phone: boolean): { width: number; height: number } {
+  const scale = phone ? 0.5 : 1;
+  return {
+    width: Math.max(2, Math.floor(width * scale)),
+    height: Math.max(2, Math.floor(height * scale)),
+  };
+}
+
+type SmaaInternalTargets = {
+  _edgesRT?: THREE.WebGLRenderTarget;
+  _weightsRT?: THREE.WebGLRenderTarget;
+  edgesRT?: THREE.WebGLRenderTarget;
+  weightsRT?: THREE.WebGLRenderTarget;
+};
+
+/**
+ * Updates SMAAPass internal edge/weight render-target texture types (RGBA8 on phones to halve SMAA mask VRAM).
+ * Three.js 0.186 stores them on `_edgesRT` / `_weightsRT`; older typings used `edgesRT` / `weightsRT`.
+ */
+export function setSmaaMaskTextureType(smaaPass: SMAAPass, type: THREE.TextureDataType): number {
+  const internal = smaaPass as unknown as SmaaInternalTargets;
+  let updated = 0;
+  for (const rt of [internal._edgesRT ?? internal.edgesRT, internal._weightsRT ?? internal.weightsRT]) {
+    if (rt?.texture) {
+      rt.texture.type = type;
+      updated++;
+    }
+  }
+  return updated;
+}
+
 export function createCinemaPostPipeline(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
   camera: THREE.PerspectiveCamera,
+  phone = false,
 ): CinemaPostPipeline {
   const pixelRatio = renderer.getPixelRatio();
   const w = Math.max(2, Math.floor(window.innerWidth * pixelRatio));
@@ -175,8 +211,27 @@ export function createCinemaPostPipeline(
   composer.setSize(window.innerWidth, window.innerHeight);
 
   const renderPass = new RenderPass(scene, camera);
-  const bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.14, 0.30, 1.48);
+  const initialBloom = bloomResolution(w, h, phone);
+  const bloomPass = new UnrealBloomPass(
+    new THREE.Vector2(initialBloom.width, initialBloom.height),
+    0.14,
+    0.30,
+    1.48,
+  );
+  const resizeBloom = bloomPass.setSize.bind(bloomPass);
+  if (phone) {
+    // EffectComposer.addPass and EffectComposer.setSize invoke pass.setSize(fullW, fullH).
+    // Route through bloomResolution so phone bloom never momentarily resizes to full resolution.
+    bloomPass.setSize = (fullWidth: number, fullHeight: number): void => {
+      const scaled = bloomResolution(fullWidth, fullHeight, true);
+      resizeBloom(scaled.width, scaled.height);
+    };
+  }
+
   const smaaPass = new SMAAPass();
+  if (phone) {
+    setSmaaMaskTextureType(smaaPass, THREE.UnsignedByteType);
+  }
   const cinemaPass = new SunlitCinemaPass();
 
   composer.addPass(renderPass);
@@ -208,11 +263,13 @@ export function createCinemaPostPipeline(
       const rh = Math.max(2, Math.floor(height * pr));
       composer.setPixelRatio(pr);
       composer.setSize(width, height);
-      bloomPass.setSize(rw, rh);
+      const nextBloom = bloomResolution(rw, rh, phone);
+      resizeBloom(nextBloom.width, nextBloom.height);
       cinemaPass.setSize(rw, rh);
     },
 
     dispose() {
+      bloomPass.materialHighPassFilter.dispose();
       bloomPass.dispose();
       smaaPass.dispose();
       cinemaPass.dispose();

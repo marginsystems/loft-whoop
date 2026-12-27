@@ -11,3 +11,8 @@ export function wantsPhoneCopies(search: string, coarsePointer: boolean): boolea
 export function phoneCopy(url: string): string {
   return url.replace(/\.(\w+)$/, '.phone.$1');
 }
+
+/** Shadow map resolution per side for the directional sun light: 1024 on phones, 2048 on desktop. */
+export function sunShadowMapSize(phone: boolean): number {
+  return phone ? 1024 : 2048;
+}

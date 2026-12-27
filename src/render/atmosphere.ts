@@ -111,6 +111,7 @@ export interface LoftAtmosphere {
   group: THREE.Group;
   spawnBumpParticles: (point: Vec3Tuple, normal: Vec3Tuple, intensity: number) => void;
   update: (time: number, dt: number, dronePos?: Vec3Tuple, droneDownwash?: number) => void;
+  dispose: () => void;
 }
 
 /**
@@ -176,6 +177,7 @@ export function createLoftAtmosphere(manifest: LoftManifest, pixelRatio: number)
 
   const outerShaftMat = makeShaftMat(0.056, 3.0);
   const innerShaftMat = makeShaftMat(0.044, 6.0);
+  const shaftGeoms: THREE.CylinderGeometry[] = [];
 
   for (const wf of manifest.windowFrames) {
     const winPos = new THREE.Vector3(...wf.center);
@@ -184,6 +186,7 @@ export function createLoftAtmosphere(manifest: LoftManifest, pixelRatio: number)
       [innerShaftMat, 0.30, 6.2] as const,
     ]) {
       const geom = new THREE.CylinderGeometry(wf.width * scaleW, wf.width * (scaleW * 1.52), length, 18, 1, true);
+      shaftGeoms.push(geom);
       geom.translate(0, -length * 0.5, 0);
       const uvAttr = geom.attributes.uv;
       for (let i = 0; i < uvAttr.count; i++) {
@@ -365,8 +368,21 @@ export function createLoftAtmosphere(manifest: LoftManifest, pixelRatio: number)
   sparks.renderOrder = 4;
   group.add(sparks);
 
+  let disposed = false;
+
   return {
     group,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      for (const geom of shaftGeoms) geom.dispose();
+      outerShaftMat.dispose();
+      innerShaftMat.dispose();
+      moteGeo.dispose();
+      moteMat.dispose();
+      sparkGeo.dispose();
+      sparkMat.dispose();
+    },
     spawnBumpParticles(point, normal, intensity) {
       const count = Math.min(18, Math.max(6, Math.round(intensity * 10)));
       for (let i = 0; i < count; i++) {
