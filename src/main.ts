@@ -14,7 +14,8 @@ import { FlyVisualRig } from './render/fly-rig.ts';
 import { LizardVisualRig } from './render/lizard-rig.ts';
 import { LoftInteractablesVisuals } from './render/loft-interactables.ts';
 import { turnToSee } from './game/bearing.ts';
-import { phoneCopy, sunShadowMapSize, wantsPhoneCopies } from './render/phone.ts';
+import { phoneCopy, plainGlass, sunShadowMapSize, wantsPhoneCopies } from './render/phone.ts';
+import { warmUp } from './render/warm-up.ts';
 import { createFrameLifecycle, disposeSceneResources, loseWebGLContext } from './render/lifecycle.ts';
 import { FlyInputController } from './game/fly-input.ts';
 import { arcadeScores } from './game/arcade-scores.ts';
@@ -231,8 +232,6 @@ async function boot(): Promise<void> {
   renderer.toneMapping = THREE.NoToneMapping;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
-  // What shows through glass is drawn a second time, with four samples a pixel. Half the size is plenty on a phone.
-  if (phone) renderer.transmissionResolutionScale = 0.5;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x14110e);
@@ -412,6 +411,7 @@ async function boot(): Promise<void> {
   const loftRoot = loftGltf.scene;
   loftRoot.name = 'SunlitLoft';
   applyCyclesLightmapsToLoft(loftRoot, manifest, lightmaps);
+  if (phone) plainGlass(loftRoot);
   scene.add(loftRoot);
 
   // Calibrated real-time golden afternoon sunlight + crisp shadows
@@ -484,34 +484,25 @@ async function boot(): Promise<void> {
   const sim = new FlyVsLizardSim(shell, manifest.colliders, 'escape');
   interactables.syncSnacks(sim.snacks);
 
-  // Pre-compile WebGL shaders at startup so pickups & strikes NEVER cause a frame stall!
-  setProgress(92, 'WARMING SHADERS...');
-  if (!lifecycle.getState().contextLost) {
-    renderer.compile(scene, camera);
-  }
-
   const post = createCinemaPostPipeline(renderer, scene, camera, phone);
   teardown.post = post;
   const input = new FlyInputController(canvas);
   teardown.input = input;
 
-  // Draw everything once behind the loading screen, also what is hidden or out of view. The first seconds of a
-  // flight then never wait for a material or a picture.
-  setProgress(96, 'WARMING UP...');
-  await new Promise((done) => setTimeout(done, 40));
-  if (lifecycle.getState().disposed) return;
+  // Build every shader and draw everything once behind the loading screen, also what is hidden or out of view. The
+  // first seconds of a flight then never wait for a material or a picture.
   if (!lifecycle.getState().contextLost) {
-    const shown: Array<[THREE.Object3D, boolean, boolean]> = [];
-    scene.traverse((o) => {
-      if (o.visible && !o.frustumCulled) return;
-      shown.push([o, o.visible, o.frustumCulled]);
-      o.visible = true;
-      o.frustumCulled = false;
+    await warmUp({
+      renderer,
+      scene,
+      camera,
+      target: post.sceneTarget,
+      onProgress: (done) => setProgress(88 + done * 11, 'POLISHING THE LOFT...'),
+      stopped: () => lifecycle.getState().disposed || lifecycle.getState().contextLost,
     });
-    post.render({ time: 0, dt: 0.016, dashAmount: 0, danger: 0, targetExposure: 1.18 });
-    for (const [o, visible, culled] of shown) {
-      o.visible = visible;
-      o.frustumCulled = culled;
+    if (lifecycle.getState().disposed) return;
+    if (!lifecycle.getState().contextLost) {
+      post.render({ time: 0, dt: 0.016, dashAmount: 0, danger: 0, targetExposure: 1.18 });
     }
   }
 

@@ -143,6 +143,8 @@ class SunlitCinemaPass extends Pass {
 }
 
 export interface CinemaPostPipeline {
+  /** What the scene itself is drawn into. */
+  readonly sceneTarget: THREE.WebGLRenderTarget;
   render: (params: {
     time: number;
     dt: number;
@@ -244,6 +246,10 @@ export function createCinemaPostPipeline(
   let smoothDanger = 0.0;
 
   return {
+    get sceneTarget() {
+      return composer.readBuffer;
+    },
+
     render({ time, dt, dashAmount, danger, targetExposure }) {
       smoothExposure += (targetExposure - smoothExposure) * (1 - Math.exp(-dt * 3.0));
       smoothDash += (dashAmount - smoothDash) * (1 - Math.exp(-dt * 14.0));
