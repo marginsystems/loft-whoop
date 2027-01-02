@@ -20,40 +20,56 @@ export function stickPush(dx: number, dy: number): { strafe: number; forward: nu
   return { strafe: dx * scale, forward: -dy * scale };
 }
 
+export interface TouchControlsHandle {
+  dispose: () => void;
+}
+
 /**
  * Follows one finger from the moment it lands on an area until it lifts or the browser takes it away.
- * Returns a way to let go early. Finger numbers can be negative on iPhones, so "no finger" is null.
+ * Returns handles to let go early or detach all DOM listeners. Finger numbers can be negative on iPhones, so "no finger" is null.
  */
 function follow(
   area: HTMLElement,
   on: { down?: (x: number, y: number) => void; move?: (x: number, y: number) => void; up?: () => void },
-): () => void {
+): { release: () => void; dispose: () => void } {
   let finger: number | null = null;
   const letGo = () => {
     if (finger === null) return;
     finger = null;
     on.up?.();
   };
-  area.addEventListener('pointerdown', (e) => {
+  const onDown = (e: PointerEvent) => {
     e.preventDefault();
     if (finger !== null) return;
     finger = e.pointerId;
     area.setPointerCapture(e.pointerId);
     on.down?.(e.clientX, e.clientY);
-  });
-  area.addEventListener('pointermove', (e) => {
+  };
+  const onMove = (e: PointerEvent) => {
     if (e.pointerId === finger) on.move?.(e.clientX, e.clientY);
-  });
+  };
   const end = (e: PointerEvent) => {
     if (e.pointerId === finger) letGo();
   };
+  area.addEventListener('pointerdown', onDown);
+  area.addEventListener('pointermove', onMove);
   area.addEventListener('pointerup', end);
   area.addEventListener('pointercancel', end);
   area.addEventListener('lostpointercapture', end);
-  return letGo;
+  return {
+    release: letGo,
+    dispose: () => {
+      letGo();
+      area.removeEventListener('pointerdown', onDown);
+      area.removeEventListener('pointermove', onMove);
+      area.removeEventListener('pointerup', end);
+      area.removeEventListener('pointercancel', end);
+      area.removeEventListener('lostpointercapture', end);
+    },
+  };
 }
 
-export function installTouchControls(actions: TouchActions): void {
+export function installTouchControls(actions: TouchActions): TouchControlsHandle {
   const part = (id: string) => document.getElementById(id)!;
   const stick = part('touch-stick');
   const knob = stick.firstElementChild as HTMLElement;
@@ -61,7 +77,7 @@ export function installTouchControls(actions: TouchActions): void {
 
   let homeX = 0;
   let homeY = 0;
-  const releaseStick = follow(part('touch-fly'), {
+  const stickTracker = follow(part('touch-fly'), {
     down: (x, y) => {
       actions.wake();
       homeX = x;
@@ -86,7 +102,7 @@ export function installTouchControls(actions: TouchActions): void {
 
   let lastX = 0;
   let lastY = 0;
-  const releaseLook = follow(part('touch-look'), {
+  const lookTracker = follow(part('touch-look'), {
     down: (x, y) => {
       actions.wake();
       lastX = x;
@@ -99,7 +115,7 @@ export function installTouchControls(actions: TouchActions): void {
     },
   });
 
-  const releaseDash = follow(dash, {
+  const dashTracker = follow(dash, {
     down: () => {
       actions.wake();
       dash.classList.add('held');
@@ -109,12 +125,26 @@ export function installTouchControls(actions: TouchActions): void {
   });
 
   const releaseAll = () => {
-    releaseStick();
-    releaseLook();
-    releaseDash();
+    stickTracker.release();
+    lookTracker.release();
+    dashTracker.release();
+  };
+  const onVisibilityChange = () => {
+    if (document.hidden) releaseAll();
   };
   window.addEventListener('blur', releaseAll);
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) releaseAll();
-  });
+  document.addEventListener('visibilitychange', onVisibilityChange);
+
+  let disposed = false;
+  return {
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      window.removeEventListener('blur', releaseAll);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      stickTracker.dispose();
+      lookTracker.dispose();
+      dashTracker.dispose();
+    },
+  };
 }

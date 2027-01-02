@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { REMIX } from '../remix.config.ts';
 import type { LoftManifest, Vec3Tuple } from '../types.ts';
 
@@ -177,27 +178,68 @@ export function createLoftAtmosphere(manifest: LoftManifest, pixelRatio: number)
 
   const outerShaftMat = makeShaftMat(0.056, 3.0);
   const innerShaftMat = makeShaftMat(0.044, 6.0);
-  const shaftGeoms: THREE.CylinderGeometry[] = [];
+  const outerParts: THREE.BufferGeometry[] = [];
+  const innerParts: THREE.BufferGeometry[] = [];
+  const downAxis = new THREE.Vector3(0, -1, 0);
+  const shaftQuat = new THREE.Quaternion().setFromUnitVectors(downAxis, beamDir);
+  const shaftPos = new THREE.Vector3();
+  const shaftScale = new THREE.Vector3();
+  const shaftMatrix = new THREE.Matrix4();
+  const shaftMat3 = new THREE.Matrix3();
+  const tmpNormal = new THREE.Vector3();
 
   for (const wf of manifest.windowFrames) {
-    const winPos = new THREE.Vector3(...wf.center);
-    for (const [mat, scaleW, length] of [
-      [outerShaftMat, 0.48, 7.4] as const,
-      [innerShaftMat, 0.30, 6.2] as const,
+    shaftPos.set(...wf.center).addScaledVector(beamDir, 0.10);
+    shaftScale.set(1.0, 1.0, (wf.height * 0.88) / Math.max(0.5, wf.width));
+    shaftMatrix.compose(shaftPos, shaftQuat, shaftScale);
+    shaftMat3.setFromMatrix4(shaftMatrix);
+
+    for (const [parts, scaleW, length] of [
+      [outerParts, 0.48, 7.4] as const,
+      [innerParts, 0.30, 6.2] as const,
     ]) {
       const geom = new THREE.CylinderGeometry(wf.width * scaleW, wf.width * (scaleW * 1.52), length, 18, 1, true);
-      shaftGeoms.push(geom);
       geom.translate(0, -length * 0.5, 0);
       const uvAttr = geom.attributes.uv;
       for (let i = 0; i < uvAttr.count; i++) {
         uvAttr.setY(i, 1.0 - uvAttr.getY(i));
       }
-      const mesh = new THREE.Mesh(geom, mat);
-      mesh.position.copy(winPos).addScaledVector(beamDir, 0.10);
-      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), beamDir);
-      mesh.scale.set(1.0, 1.0, (wf.height * 0.88) / Math.max(0.5, wf.width));
+      // Match the vertex shader's `normalize(mat3(modelMatrix) * normal)` before merging at identity transform.
+      const rawNormals = geom.attributes.normal.clone();
+      geom.applyMatrix4(shaftMatrix);
+      const normalAttr = geom.attributes.normal;
+      for (let i = 0; i < normalAttr.count; i++) {
+        tmpNormal.fromBufferAttribute(rawNormals, i).applyMatrix3(shaftMat3).normalize();
+        normalAttr.setXYZ(i, tmpNormal.x, tmpNormal.y, tmpNormal.z);
+      }
+      parts.push(geom);
+    }
+  }
+
+  const shaftGeoms: THREE.BufferGeometry[] = [];
+  for (const [parts, mat] of [
+    [outerParts, outerShaftMat] as const,
+    [innerParts, innerShaftMat] as const,
+  ]) {
+    if (parts.length === 0) continue;
+    const merged = parts.length === 1 ? parts[0] : mergeGeometries(parts, false);
+    if (merged) {
+      if (parts.length > 1) {
+        for (const p of parts) p.dispose();
+      }
+      merged.computeBoundingBox();
+      merged.computeBoundingSphere();
+      shaftGeoms.push(merged);
+      const mesh = new THREE.Mesh(merged, mat);
       mesh.renderOrder = 2;
       group.add(mesh);
+    } else {
+      for (const p of parts) {
+        shaftGeoms.push(p);
+        const mesh = new THREE.Mesh(p, mat);
+        mesh.renderOrder = 2;
+        group.add(mesh);
+      }
     }
   }
 
@@ -244,6 +286,7 @@ export function createLoftAtmosphere(manifest: LoftManifest, pixelRatio: number)
 
   const moteGeo = new THREE.BufferGeometry();
   const motePosAttr = new THREE.BufferAttribute(curPositions, 3);
+  motePosAttr.setUsage(THREE.DynamicDrawUsage);
   moteGeo.setAttribute('position', motePosAttr);
   moteGeo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 4));
 
@@ -330,8 +373,12 @@ export function createLoftAtmosphere(manifest: LoftManifest, pixelRatio: number)
   let sparkCursor = 0;
 
   const sparkGeo = new THREE.BufferGeometry();
-  sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
-  sparkGeo.setAttribute('aLife', new THREE.BufferAttribute(sparkLife, 1));
+  const sparkPosAttr = new THREE.BufferAttribute(sparkPos, 3);
+  sparkPosAttr.setUsage(THREE.DynamicDrawUsage);
+  const sparkLifeAttr = new THREE.BufferAttribute(sparkLife, 1);
+  sparkLifeAttr.setUsage(THREE.DynamicDrawUsage);
+  sparkGeo.setAttribute('position', sparkPosAttr);
+  sparkGeo.setAttribute('aLife', sparkLifeAttr);
   const sparkMat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -366,8 +413,17 @@ export function createLoftAtmosphere(manifest: LoftManifest, pixelRatio: number)
   const sparks = new THREE.Points(sparkGeo, sparkMat);
   sparks.frustumCulled = false;
   sparks.renderOrder = 4;
+  sparks.visible = false;
   group.add(sparks);
 
+  // Freeze static atmosphere transforms; particles update in world-space vertex buffers.
+  group.updateMatrixWorld(true);
+  group.traverse((o) => {
+    o.matrixAutoUpdate = false;
+    o.matrixWorldAutoUpdate = false;
+  });
+
+  let hasActiveSparks = false;
   let disposed = false;
 
   return {
@@ -398,6 +454,10 @@ export function createLoftAtmosphere(manifest: LoftManifest, pixelRatio: number)
         sparkVel[idx * 3 + 2] = normal[2] * spread + (Math.random() - 0.5) * 1.4;
         sparkLife[idx] = 0.45 + Math.random() * 0.35;
       }
+      hasActiveSparks = true;
+      sparks.visible = true;
+      sparkPosAttr.needsUpdate = true;
+      sparkLifeAttr.needsUpdate = true;
     },
     update(time, dt, dronePos, droneDownwash = 0) {
       outerShaftMat.uniforms.uTime.value = time;
@@ -450,20 +510,28 @@ export function createLoftAtmosphere(manifest: LoftManifest, pixelRatio: number)
         }
       }
 
-      let sparksDirty = false;
-      for (let i = 0; i < MAX_SPARKS; i++) {
-        if (sparkLife[i] > 0) {
-          sparkLife[i] = Math.max(0, sparkLife[i] - dt * 1.8);
-          sparkVel[i * 3 + 1] -= 4.2 * dt;
-          sparkPos[i * 3 + 0] += sparkVel[i * 3 + 0] * dt;
-          sparkPos[i * 3 + 1] += sparkVel[i * 3 + 1] * dt;
-          sparkPos[i * 3 + 2] += sparkVel[i * 3 + 2] * dt;
-          sparksDirty = true;
+      if (hasActiveSparks) {
+        let sparksDirty = false;
+        let anyAlive = false;
+        for (let i = 0; i < MAX_SPARKS; i++) {
+          if (sparkLife[i] > 0) {
+            sparkLife[i] = Math.max(0, sparkLife[i] - dt * 1.8);
+            sparkVel[i * 3 + 1] -= 4.2 * dt;
+            sparkPos[i * 3 + 0] += sparkVel[i * 3 + 0] * dt;
+            sparkPos[i * 3 + 1] += sparkVel[i * 3 + 1] * dt;
+            sparkPos[i * 3 + 2] += sparkVel[i * 3 + 2] * dt;
+            sparksDirty = true;
+            if (sparkLife[i] > 0) anyAlive = true;
+          }
         }
-      }
-      if (sparksDirty) {
-        (sparkGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
-        (sparkGeo.attributes.aLife as THREE.BufferAttribute).needsUpdate = true;
+        if (sparksDirty) {
+          sparkPosAttr.needsUpdate = true;
+          sparkLifeAttr.needsUpdate = true;
+        }
+        if (!anyAlive) {
+          hasActiveSparks = false;
+          sparks.visible = false;
+        }
       }
     },
   };

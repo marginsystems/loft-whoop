@@ -19,8 +19,12 @@ class SunlitCinemaPass extends Pass {
 
   constructor() {
     super();
-    this.needsSwap = false;
+    // SMAAPass swaps readBuffer/writeBuffer once; swapping back here keeps RenderPass always targeting
+    // renderTarget2 (depthBuffer: true) and SMAAPass always writing into renderTarget1 (depthBuffer: false).
+    this.needsSwap = true;
     this.material = new THREE.ShaderMaterial({
+      depthTest: false,
+      depthWrite: false,
       uniforms: {
         tDiffuse: { value: null },
         uTime: { value: 0 },
@@ -209,6 +213,11 @@ export function createCinemaPostPipeline(
   });
 
   const composer = new EffectComposer(renderer, composerRT);
+  // renderTarget2 (composer.readBuffer) holds the scene depth buffer for RenderPass;
+  // renderTarget1 (composer.writeBuffer) only receives SMAAPass output and needs no depth attachment.
+  // SunlitCinemaPass swaps buffers back after drawing to screen so RenderPass always uses renderTarget2.
+  composer.writeBuffer.depthBuffer = false;
+  let currentPixelRatio = pixelRatio;
   composer.setPixelRatio(pixelRatio);
   composer.setSize(window.innerWidth, window.innerHeight);
 
@@ -265,13 +274,14 @@ export function createCinemaPostPipeline(
     },
 
     setSize(width, height, pr) {
-      const rw = Math.max(2, Math.floor(width * pr));
-      const rh = Math.max(2, Math.floor(height * pr));
-      composer.setPixelRatio(pr);
-      composer.setSize(width, height);
-      const nextBloom = bloomResolution(rw, rh, phone);
-      resizeBloom(nextBloom.width, nextBloom.height);
-      cinemaPass.setSize(rw, rh);
+      const safeW = Math.max(2, width);
+      const safeH = Math.max(2, height);
+      if (pr !== currentPixelRatio) {
+        currentPixelRatio = pr;
+        composer.setPixelRatio(pr);
+      }
+      // EffectComposer.setSize already resizes every pass (including phone-scaled bloomPass and cinemaPass).
+      composer.setSize(safeW, safeH);
     },
 
     dispose() {

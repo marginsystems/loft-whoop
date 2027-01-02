@@ -12,7 +12,7 @@ import type {
   Vec3Tuple,
 } from '../types.ts';
 import { REMIX } from '../remix.config.ts';
-import { pointToOBB, type RoomShell } from './collision.ts';
+import { pointToOBBDist, segmentIntersectsObbAabb, type RoomShell } from './collision.ts';
 import { createInitialFlyState, FLY_DASH_COOLDOWN, FLY_DASH_DURATION, stepFlyPhysics } from './fly-physics.ts';
 
 const HUNTER = REMIX.hunter;
@@ -78,24 +78,43 @@ export function pointToSegmentDist(p: Vec3Tuple, a: Vec3Tuple, b: Vec3Tuple): nu
   return Math.hypot(p[0] - cx, p[1] - cy, p[2] - cz);
 }
 
+const losCandidates: ColliderOBB[] = [];
+
 /** Checks if the segment from lizard mouth to fly is unobstructed by major solid furniture OBBs. */
 export function hasClearTongueLOS(
   from: Vec3Tuple,
   to: Vec3Tuple,
   colliders: readonly ColliderOBB[],
 ): boolean {
+  const fx = from[0];
+  const fy = from[1];
+  const fz = from[2];
+  const tx = to[0];
+  const ty = to[1];
+  const tz = to[2];
+
+  losCandidates.length = 0;
+  for (let i = 0; i < colliders.length; i++) {
+    const c = colliders[i];
+    // Ignore tiny props & ceiling beams so tongue can shoot cleanly across tabletops
+    if (c.id.startsWith('Arch_CeilingBeam') || c.id.startsWith('Col_Plant')) continue;
+    if (segmentIntersectsObbAabb(fx, fy, fz, tx, ty, tz, c, 0.03)) {
+      losCandidates.push(c);
+    }
+  }
+  if (losCandidates.length === 0) return true;
+
+  const dx = tx - fx;
+  const dy = ty - fy;
+  const dz = tz - fz;
   const steps = 8;
   for (let s = 1; s < steps; s++) {
     const t = s / steps;
-    const x = from[0] + (to[0] - from[0]) * t;
-    const y = from[1] + (to[1] - from[1]) * t;
-    const z = from[2] + (to[2] - from[2]) * t;
-    for (let i = 0; i < colliders.length; i++) {
-      const c = colliders[i];
-      // Ignore tiny props & ceiling beams so tongue can shoot cleanly across tabletops
-      if (c.id.startsWith('Arch_CeilingBeam') || c.id.startsWith('Col_Plant')) continue;
-      const hit = pointToOBB(x, y, z, c);
-      if (hit.dist < 0.03) return false;
+    const x = fx + dx * t;
+    const y = fy + dy * t;
+    const z = fz + dz * t;
+    for (let i = 0; i < losCandidates.length; i++) {
+      if (pointToOBBDist(x, y, z, losCandidates[i]) < 0.03) return false;
     }
   }
   return true;

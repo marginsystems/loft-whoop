@@ -13,12 +13,16 @@ interface SnackVisual {
 }
 
 interface BurstParticle {
-  mesh: THREE.Mesh;
+  pos: THREE.Vector3;
   vel: THREE.Vector3;
+  rotX: number;
+  rotY: number;
+  baseColor: THREE.Color;
   life: number;
   maxLife: number;
 }
 
+const BURST_POOL_SIZE = 28;
 const SNACK_COLORS: Record<SnackKind, { core: number; emissive: number }> = REMIX.snacks.colors;
 
 /**
@@ -34,8 +38,37 @@ export class LoftInteractablesVisuals {
   private readonly portalGlowDisc: THREE.Mesh;
   private readonly portalLight: THREE.PointLight;
   private readonly burstPool: BurstParticle[] = [];
+  private readonly burstMesh: THREE.InstancedMesh;
+  private activeBurstCount = 0;
+  private disposed = false;
+
+  private readonly sharedSugarGeom = new THREE.BoxGeometry(0.11, 0.11, 0.11);
+  private readonly sharedCroissantGeom = new THREE.DodecahedronGeometry(0.08, 0);
+  private readonly sharedOtherGeom = new THREE.OctahedronGeometry(0.085, 1);
   private readonly sharedRingGeom = new THREE.TorusGeometry(0.14, 0.009, 8, 24);
   private readonly sharedBeaconGeom = new THREE.CylinderGeometry(0.005, 0.016, 0.36, 8, 1, true);
+  private readonly sharedRingMat = new THREE.MeshBasicMaterial({
+    color: 0xffe374,
+    transparent: true,
+    opacity: 0.75,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  private readonly sharedBeaconMat = new THREE.MeshBasicMaterial({
+    color: 0xffdf70,
+    transparent: true,
+    opacity: 0.065,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  private readonly snackCoreMats = new Map<SnackKind, THREE.MeshStandardMaterial>();
+
+  private readonly tmpMatrix = new THREE.Matrix4();
+  private readonly tmpQuat = new THREE.Quaternion();
+  private readonly tmpEuler = new THREE.Euler();
+  private readonly tmpScale = new THREE.Vector3();
+  private readonly tmpColor = new THREE.Color();
 
   constructor() {
     // 1. Sunlit Escape Window Portal at South Center Window
@@ -80,43 +113,58 @@ export class LoftInteractablesVisuals {
     this.portalGroup.visible = false;
     this.group.add(this.portalGroup);
 
-    // 2. Pre-allocated pool of 28 golden snack/dodge sparkle burst particles (zero runtime GC!)
+    // 2. Single InstancedMesh for all 28 golden snack/dodge sparkle burst particles (zero runtime GC!)
+    // Under AdditiveBlending (src * alpha + dst), premultiplying instance color by (ratio * 0.95)
+    // with material opacity = 1.0 produces the exact same blended RGB as per-mesh opacity = ratio * 0.95.
     const partGeom = new THREE.OctahedronGeometry(0.022, 0);
-    for (let i = 0; i < 28; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: i % 2 === 0 ? 0xffe46b : 0x7effc6,
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
+    const burstMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 1.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.burstMesh = new THREE.InstancedMesh(partGeom, burstMat, BURST_POOL_SIZE);
+    this.burstMesh.frustumCulled = false;
+    this.burstMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+    const zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
+    const blackColor = new THREE.Color(0x000000);
+    for (let i = 0; i < BURST_POOL_SIZE; i++) {
+      this.burstMesh.setMatrixAt(i, zeroMatrix);
+      this.burstMesh.setColorAt(i, blackColor);
+      this.burstPool.push({
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        rotX: 0,
+        rotY: 0,
+        baseColor: new THREE.Color(i % 2 === 0 ? 0xffe46b : 0x7effc6),
+        life: 0,
+        maxLife: 0.6,
       });
-      const mesh = new THREE.Mesh(partGeom, mat);
-      mesh.visible = false;
-      this.group.add(mesh);
-      this.burstPool.push({ mesh, vel: new THREE.Vector3(), life: 0, maxLife: 0.6 });
     }
+    this.burstMesh.instanceColor?.setUsage(THREE.DynamicDrawUsage);
+    this.burstMesh.instanceMatrix.needsUpdate = true;
+    if (this.burstMesh.instanceColor) this.burstMesh.instanceColor.needsUpdate = true;
+    // Keep count = 1 while hidden so warmUp() compiles and draws the USE_INSTANCING_COLOR pipeline once.
+    this.burstMesh.count = 1;
+    this.burstMesh.visible = false;
+    this.group.add(this.burstMesh);
   }
 
-  syncSnacks(snacks: readonly SnackItem[]): void {
-    // Rebuild snack meshes only when snack list changes (on reset/mode switch)
-    for (const v of this.snackVisuals) {
-      this.group.remove(v.root);
-    }
-    this.snackVisuals = [];
+  private getCoreGeometry(kind: SnackKind): THREE.BufferGeometry {
+    return kind === 'sugar'
+      ? this.sharedSugarGeom
+      : kind === 'croissant'
+        ? this.sharedCroissantGeom
+        : this.sharedOtherGeom;
+  }
 
-    for (const s of snacks) {
-      const root = new THREE.Group();
-      root.position.set(s.position[0], s.position[1], s.position[2]);
-      const palette = SNACK_COLORS[s.kind];
-
-      const coreGeom =
-        s.kind === 'sugar'
-          ? new THREE.BoxGeometry(0.11, 0.11, 0.11)
-          : s.kind === 'croissant'
-            ? new THREE.DodecahedronGeometry(0.08, 0)
-            : new THREE.OctahedronGeometry(0.085, 1);
-
-      const coreMat = patchLoftBounceMaterial(
+  private getCoreMaterial(kind: SnackKind): THREE.MeshStandardMaterial {
+    let mat = this.snackCoreMats.get(kind);
+    if (!mat) {
+      const palette = SNACK_COLORS[kind];
+      mat = patchLoftBounceMaterial(
         new THREE.MeshStandardMaterial({
           color: palette.core,
           emissive: palette.emissive,
@@ -125,30 +173,31 @@ export class LoftInteractablesVisuals {
           metalness: 0.12,
         }),
       );
-      const core = new THREE.Mesh(coreGeom, coreMat);
+      this.snackCoreMats.set(kind, mat);
+    }
+    return mat;
+  }
+
+  syncSnacks(snacks: readonly SnackItem[]): void {
+    // Rebuild snack meshes only when snack list changes (on reset/mode switch), reusing shared geometries & materials
+    for (const v of this.snackVisuals) {
+      this.group.remove(v.root);
+    }
+    this.snackVisuals = [];
+
+    for (const s of snacks) {
+      const root = new THREE.Group();
+      root.position.set(s.position[0], s.position[1], s.position[2]);
+
+      const core = new THREE.Mesh(this.getCoreGeometry(s.kind), this.getCoreMaterial(s.kind));
       root.add(core);
 
-      const ringMat = new THREE.MeshBasicMaterial({
-        color: 0xffe374,
-        transparent: true,
-        opacity: 0.75,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const ring = new THREE.Mesh(this.sharedRingGeom, ringMat);
+      const ring = new THREE.Mesh(this.sharedRingGeom, this.sharedRingMat);
       ring.rotation.x = Math.PI * 0.5;
       root.add(ring);
 
       // Whisper-soft golden scent wisp above the snack
-      const beaconMat = new THREE.MeshBasicMaterial({
-        color: 0xffdf70,
-        transparent: true,
-        opacity: 0.065,
-        side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const beacon = new THREE.Mesh(this.sharedBeaconGeom, beaconMat);
+      const beacon = new THREE.Mesh(this.sharedBeaconGeom, this.sharedBeaconMat);
       beacon.position.y = 0.22;
       root.add(beacon);
 
@@ -163,12 +212,14 @@ export class LoftInteractablesVisuals {
       if (p.life <= 0 && spawned < 12) {
         p.life = 0.52 + Math.random() * 0.24;
         p.maxLife = p.life;
-        p.mesh.position.set(pos[0], pos[1], pos[2]);
+        p.pos.set(pos[0], pos[1], pos[2]);
+        p.rotX = 0;
+        p.rotY = 0;
         const theta = Math.random() * Math.PI * 2;
         const speed = 0.8 + Math.random() * 1.9;
         p.vel.set(Math.cos(theta) * speed, 0.6 + Math.random() * 1.4, Math.sin(theta) * speed);
-        (p.mesh.material as THREE.MeshBasicMaterial).color.setHex(colorHex);
-        p.mesh.visible = true;
+        p.baseColor.setHex(colorHex);
+        this.activeBurstCount++;
         spawned++;
       }
     }
@@ -204,21 +255,72 @@ export class LoftInteractablesVisuals {
       (this.portalGlowDisc.material as THREE.MeshBasicMaterial).opacity = 0.22 + 0.12 * Math.sin(time * 6.0);
     }
 
-    // Update burst particle pool
+    // Update instanced burst particle pool only when bursts are active
+    if (this.activeBurstCount === 0) {
+      this.burstMesh.visible = false;
+      return;
+    }
+
+    let writeIdx = 0;
     for (const p of this.burstPool) {
       if (p.life <= 0) continue;
       p.life -= dt;
       if (p.life <= 0) {
-        p.mesh.visible = false;
+        p.life = 0;
         continue;
       }
       p.vel.y -= 2.6 * dt;
-      p.mesh.position.addScaledVector(p.vel, dt);
-      p.mesh.rotation.x += dt * 7;
-      p.mesh.rotation.y += dt * 5;
+      p.pos.addScaledVector(p.vel, dt);
+      p.rotX += dt * 7;
+      p.rotY += dt * 5;
       const ratio = p.life / p.maxLife;
-      p.mesh.scale.setScalar(0.5 + ratio * 0.9);
-      (p.mesh.material as THREE.MeshBasicMaterial).opacity = ratio * 0.95;
+      const scale = 0.5 + ratio * 0.9;
+      this.tmpEuler.set(p.rotX, p.rotY, 0);
+      this.tmpQuat.setFromEuler(this.tmpEuler);
+      this.tmpScale.setScalar(scale);
+      this.tmpMatrix.compose(p.pos, this.tmpQuat, this.tmpScale);
+      this.burstMesh.setMatrixAt(writeIdx, this.tmpMatrix);
+      this.tmpColor.copy(p.baseColor).multiplyScalar(ratio * 0.95);
+      this.burstMesh.setColorAt(writeIdx, this.tmpColor);
+      writeIdx++;
     }
+
+    this.activeBurstCount = writeIdx;
+    if (writeIdx > 0) {
+      this.burstMesh.count = writeIdx;
+      this.burstMesh.visible = true;
+      this.burstMesh.instanceMatrix.needsUpdate = true;
+      if (this.burstMesh.instanceColor) this.burstMesh.instanceColor.needsUpdate = true;
+    } else {
+      this.burstMesh.visible = false;
+    }
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const v of this.snackVisuals) {
+      this.group.remove(v.root);
+    }
+    this.snackVisuals = [];
+    this.sharedSugarGeom.dispose();
+    this.sharedCroissantGeom.dispose();
+    this.sharedOtherGeom.dispose();
+    this.sharedRingGeom.dispose();
+    this.sharedBeaconGeom.dispose();
+    this.sharedRingMat.dispose();
+    this.sharedBeaconMat.dispose();
+    for (const mat of this.snackCoreMats.values()) mat.dispose();
+    this.snackCoreMats.clear();
+    this.portalRingOuter.geometry.dispose();
+    (this.portalRingOuter.material as THREE.Material).dispose();
+    this.portalRingInner.geometry.dispose();
+    (this.portalRingInner.material as THREE.Material).dispose();
+    this.portalGlowDisc.geometry.dispose();
+    (this.portalGlowDisc.material as THREE.Material).dispose();
+    this.portalLight.dispose();
+    this.burstMesh.geometry.dispose();
+    (this.burstMesh.material as THREE.Material).dispose();
+    this.burstMesh.dispose();
   }
 }

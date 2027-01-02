@@ -16,6 +16,138 @@ export interface CollisionQueryResult {
 const EPS = 1e-6;
 
 /**
+ * Zero-allocation signed distance from a point to an oriented box (Y-axis rotation only).
+ * Matches `pointToOBB().dist` exactly while taking a trig-free fast path for axis-aligned OBBs (`rotY === 0`).
+ */
+export function pointToOBBDist(px: number, py: number, pz: number, obb: ColliderOBB): number {
+  const dx = px - obb.center[0];
+  const dy = py - obb.center[1];
+  const dz = pz - obb.center[2];
+
+  let lx: number;
+  let lz: number;
+  if (obb.rotY === 0) {
+    lx = dx;
+    lz = dz;
+  } else {
+    const c = Math.cos(obb.rotY);
+    const s = Math.sin(obb.rotY);
+    // Rotate world delta by -rotY into OBB local frame
+    lx = dx * c + dz * s;
+    lz = -dx * s + dz * c;
+  }
+
+  const hx = obb.halfExtents[0];
+  const hy = obb.halfExtents[1];
+  const hz = obb.halfExtents[2];
+
+  const rx = lx < -hx ? lx + hx : lx > hx ? lx - hx : 0;
+  const ry = dy < -hy ? dy + hy : dy > hy ? dy - hy : 0;
+  const rz = lz < -hz ? lz + hz : lz > hz ? lz - hz : 0;
+  const distSq = rx * rx + ry * ry + rz * rz;
+
+  if (distSq > EPS * EPS) {
+    return Math.sqrt(distSq);
+  }
+  const penX = hx - Math.abs(lx);
+  const penY = hy - Math.abs(dy);
+  const penZ = hz - Math.abs(lz);
+  return -Math.min(penX, penY, penZ);
+}
+
+/**
+ * Conservative zero-allocation slab test checking whether segment [from, to] intersects
+ * the world-space AABB of `obb` expanded by `pad` on each axis.
+ */
+export function segmentIntersectsObbAabb(
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  obb: ColliderOBB,
+  pad: number,
+): boolean {
+  let hx = obb.halfExtents[0];
+  const hy = obb.halfExtents[1] + pad;
+  let hz = obb.halfExtents[2];
+  if (obb.rotY !== 0) {
+    const ac = Math.abs(Math.cos(obb.rotY));
+    const as = Math.abs(Math.sin(obb.rotY));
+    const rx = hx * ac + hz * as;
+    const rz = hx * as + hz * ac;
+    hx = rx;
+    hz = rz;
+  }
+  hx += pad;
+  hz += pad;
+
+  const minX = obb.center[0] - hx;
+  const maxX = obb.center[0] + hx;
+  const minY = obb.center[1] - hy;
+  const maxY = obb.center[1] + hy;
+  const minZ = obb.center[2] - hz;
+  const maxZ = obb.center[2] + hz;
+
+  let tMin = 0;
+  let tMax = 1;
+
+  const dx = bx - ax;
+  if (Math.abs(dx) < 1e-12) {
+    if (ax < minX || ax > maxX) return false;
+  } else {
+    const inv = 1 / dx;
+    let t1 = (minX - ax) * inv;
+    let t2 = (maxX - ax) * inv;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    if (t1 > tMin) tMin = t1;
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return false;
+  }
+
+  const dy = by - ay;
+  if (Math.abs(dy) < 1e-12) {
+    if (ay < minY || ay > maxY) return false;
+  } else {
+    const inv = 1 / dy;
+    let t1 = (minY - ay) * inv;
+    let t2 = (maxY - ay) * inv;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    if (t1 > tMin) tMin = t1;
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return false;
+  }
+
+  const dz = bz - az;
+  if (Math.abs(dz) < 1e-12) {
+    if (az < minZ || az > maxZ) return false;
+  } else {
+    const inv = 1 / dz;
+    let t1 = (minZ - az) * inv;
+    let t2 = (maxZ - az) * inv;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    if (t1 > tMin) tMin = t1;
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return false;
+  }
+
+  return true;
+}
+
+/**
  * Signed distance from a point to an oriented box (Y-axis rotation only).
  * Returns distance to surface (>= 0 outside, < 0 inside) plus outward unit normal in world space.
  */
@@ -29,12 +161,13 @@ export function pointToOBB(
   const dy = py - obb.center[1];
   const dz = pz - obb.center[2];
 
-  const c = Math.cos(-obb.rotY);
-  const s = Math.sin(-obb.rotY);
-  // Rotate world delta into OBB local frame
-  const lx = dx * c - dz * s;
+  const isAxisAligned = obb.rotY === 0;
+  const cw = isAxisAligned ? 1 : Math.cos(obb.rotY);
+  const sw = isAxisAligned ? 0 : Math.sin(obb.rotY);
+  // Rotate world delta by -rotY into OBB local frame (cos(-r) = cw, sin(-r) = -sw)
+  const lx = isAxisAligned ? dx : dx * cw + dz * sw;
   const ly = dy;
-  const lz = dx * s + dz * c;
+  const lz = isAxisAligned ? dz : -dx * sw + dz * cw;
 
   const hx = obb.halfExtents[0];
   const hy = obb.halfExtents[1];
@@ -84,15 +217,13 @@ export function pointToOBB(
   }
 
   // Rotate local normal & closest point back to world space
-  const cw = Math.cos(obb.rotY);
-  const sw = Math.sin(obb.rotY);
-  const nx = lnx * cw - lnz * sw;
+  const nx = isAxisAligned ? lnx : lnx * cw - lnz * sw;
   const ny = lny;
-  const nz = lnx * sw + lnz * cw;
+  const nz = isAxisAligned ? lnz : lnx * sw + lnz * cw;
 
-  const wcx = obb.center[0] + (clx * cw - clz * sw);
+  const wcx = obb.center[0] + (isAxisAligned ? clx : clx * cw - clz * sw);
   const wcy = obb.center[1] + cly;
-  const wcz = obb.center[2] + (clx * sw + clz * cw);
+  const wcz = obb.center[2] + (isAxisAligned ? clz : clx * sw + clz * cw);
 
   return { dist, nx, ny, nz, cx: wcx, cy: wcy, cz: wcz };
 }
@@ -123,8 +254,7 @@ export function computeNearestObstacleDistance(
   }
 
   for (let i = 0; i < colliders.length; i++) {
-    const res = pointToOBB(px, py, pz, colliders[i]);
-    const surfDist = res.dist - radius;
+    const surfDist = pointToOBBDist(px, py, pz, colliders[i]) - radius;
     if (surfDist < best) best = surfDist;
   }
 
@@ -224,9 +354,10 @@ export function resolveWhoopCollision(
       applyBounce(0, 0, -1, pz + radius - shell.max[2], [px, py, shell.max[2]], 'glass', 'Shell_SouthWindow');
     }
 
-    // 2. Furniture & Architecture OBBs
+    // 2. Furniture & Architecture OBBs (reject via zero-alloc distance check before computing contact normals)
     for (let i = 0; i < colliders.length; i++) {
       const obb = colliders[i];
+      if (pointToOBBDist(px, py, pz, obb) >= radius) continue;
       const hit = pointToOBB(px, py, pz, obb);
       if (hit.dist < radius) {
         applyBounce(

@@ -22,11 +22,24 @@ export class FlyInputController {
   private lastDragY = 0;
   private stickStrafe = 0;
   private stickForward = 0;
+  private gamepadConnected = false;
   private readonly canvas: HTMLCanvasElement;
   private sensitivity = 0.0024;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
+    if (typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function') {
+      try {
+        for (const pad of navigator.getGamepads()) {
+          if (pad?.connected) {
+            this.gamepadConnected = true;
+            break;
+          }
+        }
+      } catch {
+        // Ignore restricted gamepad access
+      }
+    }
     window.addEventListener('keydown', this.onKeyDown, { passive: false });
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('mousemove', this.onMouseMove);
@@ -35,7 +48,32 @@ export class FlyInputController {
     canvas.addEventListener('contextmenu', this.onContextMenu);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
     window.addEventListener('blur', this.onBlur);
+    window.addEventListener('gamepadconnected', this.onGamepadConnected);
+    window.addEventListener('gamepaddisconnected', this.onGamepadDisconnected);
   }
+
+  private onGamepadConnected = (): void => {
+    this.gamepadConnected = true;
+  };
+
+  private onGamepadDisconnected = (): void => {
+    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
+      this.gamepadConnected = false;
+      return;
+    }
+    try {
+      let anyConnected = false;
+      for (const pad of navigator.getGamepads()) {
+        if (pad?.connected) {
+          anyConnected = true;
+          break;
+        }
+      }
+      this.gamepadConnected = anyConnected;
+    } catch {
+      this.gamepadConnected = false;
+    }
+  };
 
   private onKeyDown = (e: KeyboardEvent): void => {
     const code = e.code;
@@ -180,23 +218,25 @@ export class FlyInputController {
     let dashPressed = this.dashQueued;
     this.dashQueued = false;
 
-    // 4. Optional Standard Gamepad support (Left stick = Move, Right stick = Look, Triggers/A = Dash)
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-    for (const pad of pads) {
-      if (!pad || !pad.connected) continue;
-      const lx = this.deadzone(pad.axes[0] ?? 0);
-      const ly = this.deadzone(-(pad.axes[1] ?? 0));
-      const rx = this.deadzone(pad.axes[2] ?? 0);
-      const ry = this.deadzone(-(pad.axes[3] ?? 0));
+    // 4. Optional Standard Gamepad support (only poll when a gamepad is connected)
+    if (this.gamepadConnected && typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function') {
+      const pads = navigator.getGamepads();
+      for (const pad of pads) {
+        if (!pad || !pad.connected) continue;
+        const lx = this.deadzone(pad.axes[0] ?? 0);
+        const ly = this.deadzone(-(pad.axes[1] ?? 0));
+        const rx = this.deadzone(pad.axes[2] ?? 0);
+        const ry = this.deadzone(-(pad.axes[3] ?? 0));
 
-      if (Math.abs(ly) > 0) forward = ly;
-      if (Math.abs(lx) > 0) strafe = lx;
-      if (Math.abs(rx) > 0) yawDelta -= rx * 2.8 * dt;
-      if (Math.abs(ry) > 0) pitchDelta += ry * 2.1 * dt;
-      if (pad.buttons[0]?.pressed || pad.buttons[5]?.pressed || pad.buttons[7]?.pressed) {
-        dashPressed = true;
+        if (Math.abs(ly) > 0) forward = ly;
+        if (Math.abs(lx) > 0) strafe = lx;
+        if (Math.abs(rx) > 0) yawDelta -= rx * 2.8 * dt;
+        if (Math.abs(ry) > 0) pitchDelta += ry * 2.1 * dt;
+        if (pad.buttons[0]?.pressed || pad.buttons[5]?.pressed || pad.buttons[7]?.pressed) {
+          dashPressed = true;
+        }
+        break;
       }
-      break;
     }
 
     return {
@@ -218,5 +258,7 @@ export class FlyInputController {
     this.canvas.removeEventListener('contextmenu', this.onContextMenu);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     window.removeEventListener('blur', this.onBlur);
+    window.removeEventListener('gamepadconnected', this.onGamepadConnected);
+    window.removeEventListener('gamepaddisconnected', this.onGamepadDisconnected);
   }
 }

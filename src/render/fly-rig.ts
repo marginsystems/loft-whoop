@@ -33,7 +33,9 @@ export class FlyVisualRig {
     // Pre-allocated zero-GC golden Buzz-Dash flight ribbon
     this.trailPositions = new Float32Array(this.maxTrailPts * 3);
     const geom = new THREE.BufferGeometry();
-    geom.setAttribute('position', new THREE.BufferAttribute(this.trailPositions, 3));
+    const trailPosAttr = new THREE.BufferAttribute(this.trailPositions, 3);
+    trailPosAttr.setUsage(THREE.DynamicDrawUsage);
+    geom.setAttribute('position', trailPosAttr);
     this.trailMat = new THREE.LineBasicMaterial({
       color: REMIX.player.trailColor,
       transparent: true,
@@ -43,7 +45,13 @@ export class FlyVisualRig {
     });
     this.trailLine = new THREE.Line(geom, this.trailMat);
     this.trailLine.frustumCulled = false;
+    this.trailLine.visible = false;
+    this.trailLine.matrixAutoUpdate = false;
+    this.trailLine.matrixWorldAutoUpdate = false;
     this.trailGroup.add(this.trailLine);
+    this.trailGroup.updateMatrixWorld(true);
+    this.trailGroup.matrixAutoUpdate = false;
+    this.trailGroup.matrixWorldAutoUpdate = false;
   }
 
   async load(loader: GLTFLoader): Promise<void> {
@@ -63,6 +71,8 @@ export class FlyVisualRig {
               m.opacity = 0.48;
               m.side = THREE.DoubleSide;
               m.depthWrite = false;
+            } else {
+              m.side = THREE.FrontSide;
             }
             patchLoftBounceMaterial(m);
           }
@@ -101,7 +111,10 @@ export class FlyVisualRig {
     // Keep group (and its PointLight) permanently visible so toggling 1st/3rd person NEVER triggers shader recompiles!
     if (this.meshRoot) this.meshRoot.visible = visible;
     this.trailGroup.visible = visible;
-    if (!visible) this.dashGlowLight.intensity = 0;
+    if (!visible) {
+      this.trailLine.visible = false;
+      this.dashGlowLight.intensity = 0;
+    }
   }
 
   update(state: FlyState, time: number, visible: boolean): void {
@@ -141,16 +154,20 @@ export class FlyVisualRig {
     // Warm golden dash boost glow (modulated via intensity only — zero shader stalls!)
     this.dashGlowLight.intensity = !visible ? 0.0 : state.dashTimer > 0 ? 1.85 : 0.32;
 
-    // Update trailing buzz ribbon
+    // Update trailing buzz ribbon points in JS; only upload and draw when visible and opaque
     if (this.trailPoints.length === 0) {
       this.resetTrail(state.position);
     } else {
       const oldest = this.trailPoints.pop()!;
       oldest.set(state.position[0], state.position[1], state.position[2]);
       this.trailPoints.unshift(oldest);
-      this.syncTrailBuffer();
     }
     const targetOpacity = state.dashTimer > 0 ? 0.85 : Math.min(0.28, Math.max(0, (speed - 2.1) * 0.14));
     this.trailMat.opacity = targetOpacity;
+    const showTrail = visible && targetOpacity > 0.001;
+    this.trailLine.visible = showTrail;
+    if (showTrail) {
+      this.syncTrailBuffer();
+    }
   }
 }

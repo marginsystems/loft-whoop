@@ -32,28 +32,37 @@ export class FlyAudioEngine {
 
   private readonly rawBuffers = new Map<SfxKey, ArrayBuffer>();
   private readonly decodedBuffers = new Map<SfxKey, AudioBuffer>();
+  private preloadPromise: Promise<void> | null = null;
+  private decoding = false;
+  private disposed = false;
   private muted = false;
   private active = false;
 
-  /** Pre-fetch all 10 ElevenLabs MP3 files in parallel during loading screen. */
-  async preload(): Promise<void> {
+  /** Pre-fetch all 10 ElevenLabs MP3 files in parallel without blocking boot. */
+  preload(): Promise<void> {
+    if (this.disposed) return Promise.resolve();
+    if (this.preloadPromise) return this.preloadPromise;
     const entries = Object.entries(AUDIO_MANIFEST) as Array<[SfxKey, string]>;
-    await Promise.all(
+    this.preloadPromise = Promise.all(
       entries.map(async ([key, url]) => {
         try {
           const res = await fetch(url);
           if (res.ok) {
-            this.rawBuffers.set(key, await res.arrayBuffer());
+            const buf = await res.arrayBuffer();
+            if (!this.disposed && !this.decodedBuffers.has(key)) {
+              this.rawBuffers.set(key, buf);
+            }
           }
         } catch {
           // Graceful fallback if offline
         }
       }),
-    );
+    ).then(() => {});
+    return this.preloadPromise;
   }
 
   init(): void {
-    if (this.ctx) return;
+    if (this.disposed || this.ctx) return;
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
 
@@ -95,21 +104,42 @@ export class FlyAudioEngine {
   }
 
   private async decodeAll(): Promise<void> {
+    if (this.decoding) return;
     const ctx = this.ctx;
     if (!ctx) return;
-    for (const [key, ab] of this.rawBuffers.entries()) {
-      if (this.ctx !== ctx) return;
-      if (this.decodedBuffers.has(key)) continue;
-      try {
-        const decoded = await ctx.decodeAudioData(ab.slice(0));
-        if (this.ctx !== ctx) return;
-        this.decodedBuffers.set(key, decoded);
-        if (key === 'ambience_loft' && this.active && !this.ambienceSource) {
-          this.startAmbienceLoop();
-        }
-      } catch {
-        // Ignore decode failure
+    this.decoding = true;
+    try {
+      if (this.preloadPromise) {
+        await this.preloadPromise;
+      } else if (this.rawBuffers.size === 0 && this.decodedBuffers.size === 0) {
+        await this.preload();
       }
+      if (this.ctx !== ctx || this.disposed) return;
+
+      const entries = [...this.rawBuffers.entries()];
+      await Promise.all(
+        entries.map(async ([key, ab]) => {
+          if (this.ctx !== ctx || this.disposed) return;
+          if (this.decodedBuffers.has(key)) {
+            this.rawBuffers.delete(key);
+            return;
+          }
+          try {
+            const decoded = await ctx.decodeAudioData(ab.slice(0));
+            if (this.ctx !== ctx || this.disposed) return;
+            this.decodedBuffers.set(key, decoded);
+            if (key === 'ambience_loft' && this.active && !this.ambienceSource) {
+              this.startAmbienceLoop();
+            }
+          } catch {
+            // Ignore decode failure
+          } finally {
+            this.rawBuffers.delete(key);
+          }
+        }),
+      );
+    } finally {
+      this.decoding = false;
     }
   }
 
@@ -130,9 +160,23 @@ export class FlyAudioEngine {
   }
 
   resume(): void {
+    if (this.disposed) return;
     if (!this.ctx) this.init();
     if (this.ctx && this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+      void this.ctx.resume().catch(() => {});
+    }
+  }
+
+  suspend(): void {
+    if (this.ctx && this.ctx.state === 'running') {
+      void this.ctx.suspend().catch(() => {});
+    }
+  }
+
+  resumeIfActive(): void {
+    if (this.disposed || !this.active) return;
+    if (this.ctx && this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
     }
   }
 
@@ -259,7 +303,9 @@ export class FlyAudioEngine {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.active = false;
+    this.preloadPromise = null;
     try {
       this.wingOsc1?.stop();
     } catch {

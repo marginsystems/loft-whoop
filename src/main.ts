@@ -4,8 +4,13 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import type { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { REMIX } from './remix.config.ts';
-import type { CameraViewMode, GameMode, GameSessionStats, LoftManifest, SimEvent, SnackItem, Vec3Tuple } from './types.ts';
-import { applyCyclesLightmapsToLoft, loadCyclesLightMaps } from './render/lightmap-material.ts';
+import type { CameraViewMode, ColliderOBB, GameMode, GameSessionStats, LoftManifest, SimEvent, SnackItem, Vec3Tuple } from './types.ts';
+import {
+  applyCyclesLightmapsToLoft,
+  loadCyclesLightMaps,
+  mergeStaticLoftMeshes,
+  releaseUploadedTextureCpuMemory,
+} from './render/lightmap-material.ts';
 import { buildLoftBounceScene } from './render/loft-bounce-scene.ts';
 import { createLoftBounceController, type LoftBounceController } from './render/loft-bounce.ts';
 import { createGoldenSkyDome, createLoftAtmosphere, type LoftAtmosphere } from './render/atmosphere.ts';
@@ -20,10 +25,10 @@ import { createFrameLifecycle, disposeSceneResources, loseWebGLContext } from '.
 import { FlyInputController } from './game/fly-input.ts';
 import { arcadeScores } from './game/arcade-scores.ts';
 import { caughtReason, escapeNote } from './game/results.ts';
-import { installTouchControls } from './game/touch-controls.ts';
+import { installTouchControls, type TouchControlsHandle } from './game/touch-controls.ts';
 import { setLabel } from './ui/label.ts';
 import { FlyAudioEngine } from './audio/fly-audio.ts';
-import { pointToOBB, type RoomShell } from './sim/collision.ts';
+import { pointToOBBDist, segmentIntersectsObbAabb, type RoomShell } from './sim/collision.ts';
 import { FLY_DASH_COST, getFlyAimDirection } from './sim/fly-physics.ts';
 import { computeMouthPos, ESCAPE_WINDOW_POS, FlyVsLizardSim, pickMarkedSnack } from './sim/lizard-ai.ts';
 
@@ -84,6 +89,8 @@ function saveNumber(key: string, val: number): void {
   }
 }
 
+const chaseCamCandidates: ColliderOBB[] = [];
+
 /**
  * Pulls the third-person camera forward along fly -> idealCam ray if any wall or furniture OBB sits in between.
  * Keeps the camera cleanly inside the sunlit loft with zero wall-clipping and zero horizon roll!
@@ -95,17 +102,32 @@ function computeSafeChaseCameraPos(
   manifest: LoftManifest,
   out: THREE.Vector3,
 ): THREE.Vector3 {
-  const dx = idealPos[0] - flyPos[0];
-  const dy = idealPos[1] - flyPos[1];
-  const dz = idealPos[2] - flyPos[2];
+  const fx = flyPos[0];
+  const fy = flyPos[1];
+  const fz = flyPos[2];
+  const ix = idealPos[0];
+  const iy = idealPos[1];
+  const iz = idealPos[2];
+  const dx = ix - fx;
+  const dy = iy - fy;
+  const dz = iz - fz;
+
+  chaseCamCandidates.length = 0;
+  for (let c = 0; c < manifest.colliders.length; c++) {
+    const obb = manifest.colliders[c];
+    if (segmentIntersectsObbAabb(fx, fy, fz, ix, iy, iz, obb, 0.10)) {
+      chaseCamCandidates.push(obb);
+    }
+  }
+
   const steps = 10;
   let safeT = 1.0;
 
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
-    const px = flyPos[0] + dx * t;
-    const py = flyPos[1] + dy * t;
-    const pz = flyPos[2] + dz * t;
+    const px = fx + dx * t;
+    const py = fy + dy * t;
+    const pz = fz + dz * t;
 
     const wallMargin = 0.14;
     if (
@@ -121,9 +143,8 @@ function computeSafeChaseCameraPos(
     }
 
     let blocked = false;
-    for (let c = 0; c < manifest.colliders.length; c++) {
-      const hit = pointToOBB(px, py, pz, manifest.colliders[c]);
-      if (hit.dist < 0.10) {
+    for (let c = 0; c < chaseCamCandidates.length; c++) {
+      if (pointToOBBDist(px, py, pz, chaseCamCandidates[c]) < 0.10) {
         blocked = true;
         break;
       }
@@ -134,7 +155,7 @@ function computeSafeChaseCameraPos(
     }
   }
 
-  return out.set(flyPos[0] + dx * safeT, flyPos[1] + dy * safeT, flyPos[2] + dz * safeT);
+  return out.set(fx + dx * safeT, fy + dy * safeT, fz + dz * safeT);
 }
 
 async function boot(): Promise<void> {
@@ -210,24 +231,28 @@ async function boot(): Promise<void> {
   // at 1.5 pixels per point at most.
   const phone = wantsPhoneCopies(window.location.search, touchDevice);
   const pixelRatio = () => Math.min(window.devicePixelRatio || 1, phone ? 1.5 : 2);
+  let viewportW = window.innerWidth;
+  let viewportH = window.innerHeight;
 
   /** A tall, narrow screen sees too little to either side, so it gets a wider view. */
   const fitFov = (fov: number): number => {
-    const aspect = window.innerWidth / window.innerHeight;
+    const aspect = viewportW / viewportH;
     if (aspect >= 1) return fov;
     const half = Math.tan(THREE.MathUtils.degToRad(25)) / aspect;
     return Math.max(fov, Math.min(84, THREE.MathUtils.radToDeg(Math.atan(half)) * 2) + (fov - 65));
   };
 
   // 1. Clean WebGL2 Renderer (AgX tone mapping in SunlitCinemaPass, ZERO barrel warp!)
+  // Scene depth lives on post.sceneTarget; default framebuffer only draws the fullscreen cinema quad.
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: false,
     powerPreference: 'high-performance',
+    depth: false,
     stencil: false,
   });
   renderer.setPixelRatio(pixelRatio());
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setSize(viewportW, viewportH);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NoToneMapping;
   renderer.shadowMap.enabled = true;
@@ -237,7 +262,7 @@ async function boot(): Promise<void> {
   scene.background = new THREE.Color(0x14110e);
 
   // Comfortable natural 65° FOV — zero fisheye distortion, zero headaches!
-  const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.04, 65);
+  const camera = new THREE.PerspectiveCamera(65, viewportW / viewportH, 0.04, 65);
   camera.rotation.order = 'YXZ';
   scene.add(camera);
 
@@ -245,6 +270,8 @@ async function boot(): Promise<void> {
     bounce: null as LoftBounceController | null,
     post: null as CinemaPostPipeline | null,
     atmosphere: null as LoftAtmosphere | null,
+    interactables: null as LoftInteractablesVisuals | null,
+    touchControls: null as TouchControlsHandle | null,
     audio: null as FlyAudioEngine | null,
     input: null as FlyInputController | null,
     pmrem: null as THREE.PMREMGenerator | null,
@@ -257,12 +284,23 @@ async function boot(): Promise<void> {
 
   let pauseGameplayIfPlaying: (() => void) | null = null;
   let tickFrame: ((dt: number) => void) | null = null;
+  let detachGlobalListeners: (() => void) | null = null;
 
   const onContextLost = (e: Event): void => lifecycle.handleContextLost(e);
   const onContextRestored = (): void => lifecycle.handleContextRestored();
-  const onVisibilityChange = (): void => lifecycle.handleVisibilityChange(document.hidden);
+  const onVisibilityChange = (): void => {
+    lifecycle.handleVisibilityChange(document.hidden);
+    if (!document.hidden && !lifecycle.getState().contextLost) {
+      teardown.audio?.resumeIfActive();
+    }
+  };
   const onPageShow = (e: PageTransitionEvent): void => {
-    if (e.persisted && !document.hidden) lifecycle.handleVisibilityChange(false);
+    if (e.persisted && !document.hidden) {
+      lifecycle.handleVisibilityChange(false);
+      if (!lifecycle.getState().contextLost) {
+        teardown.audio?.resumeIfActive();
+      }
+    }
   };
   const onPageHide = (e: PageTransitionEvent): void => lifecycle.handlePageHide(e);
   const onBeforeUnload = (): void => lifecycle.dispose();
@@ -274,6 +312,8 @@ async function boot(): Promise<void> {
     window.removeEventListener('pageshow', onPageShow);
     window.removeEventListener('pagehide', onPageHide);
     window.removeEventListener('beforeunload', onBeforeUnload);
+    detachGlobalListeners?.();
+    detachGlobalListeners = null;
 
     teardown.bounce?.dispose();
     teardown.bounce = null;
@@ -281,6 +321,10 @@ async function boot(): Promise<void> {
     teardown.post = null;
     teardown.atmosphere?.dispose();
     teardown.atmosphere = null;
+    teardown.interactables?.dispose();
+    teardown.interactables = null;
+    teardown.touchControls?.dispose();
+    teardown.touchControls = null;
     teardown.audio?.dispose();
     teardown.audio = null;
     teardown.input?.dispose();
@@ -311,10 +355,17 @@ async function boot(): Promise<void> {
     cancelFrame: (id) => window.cancelAnimationFrame(id),
     now: () => performance.now(),
     onFrame: (dt) => tickFrame?.(dt),
-    onHide: () => pauseGameplayIfPlaying?.(),
-    onContextLost: () => pauseGameplayIfPlaying?.(),
+    onHide: () => {
+      pauseGameplayIfPlaying?.();
+      teardown.audio?.suspend();
+    },
+    onContextLost: () => {
+      pauseGameplayIfPlaying?.();
+      teardown.audio?.suspend();
+    },
     onContextRestored: () => {
       if (teardown.sunLight) renderer.shadowMap.needsUpdate = true;
+      if (!document.hidden) teardown.audio?.resumeIfActive();
     },
     onReload: () => window.location.reload(),
     onDispose: disposeAll,
@@ -327,16 +378,8 @@ async function boot(): Promise<void> {
   window.addEventListener('pagehide', onPageHide);
   window.addEventListener('beforeunload', onBeforeUnload);
 
-  // 2. Stream Manifest, Cycles Lightmaps, Loft GLB, Fly GLB, Lizard GLB & ElevenLabs Audio in Parallel!
+  // 2. Stream Manifest, HDR, Draco Decoder, Phone KTX2Loader, Loft GLB, Fly GLB & Lizard GLB in Parallel!
   setProgress(10, 'LOADING SUNLIT LOFT...');
-  const manifestRes = await fetch('./loft_manifest.json');
-  const manifest = (await manifestRes.json()) as LoftManifest;
-  if (lifecycle.getState().disposed) return;
-
-  // Start async Web Worker bounce lightfield bake in parallel with asset streaming
-  const bounce = createLoftBounceController(buildLoftBounceScene(manifest));
-  teardown.bounce = bounce;
-
   const pmrem = new THREE.PMREMGenerator(renderer);
   teardown.pmrem = pmrem;
   pmrem.compileEquirectangularShader();
@@ -344,17 +387,10 @@ async function boot(): Promise<void> {
   const dracoLoader = new DRACOLoader();
   teardown.dracoLoader = dracoLoader;
   dracoLoader.setDecoderPath('./draco/');
+  if (phone) dracoLoader.setWorkerLimit(2);
+  dracoLoader.preload();
   const gltfLoader = new GLTFLoader();
   gltfLoader.setDRACOLoader(dracoLoader);
-  let ktx2Loader: KTX2Loader | null = null;
-  if (phone) {
-    const { KTX2Loader } = await import('three/examples/jsm/loaders/KTX2Loader.js');
-    if (lifecycle.getState().disposed) return;
-    ktx2Loader = new KTX2Loader().detectSupport(renderer);
-    teardown.ktx2Loader = ktx2Loader;
-    gltfLoader.setKTX2Loader(ktx2Loader);
-    for (const [name, url] of Object.entries(manifest.lightmaps)) manifest.lightmaps[name] = phoneCopy(url);
-  }
 
   const flyRig = new FlyVisualRig();
   const lizardRig = new LizardVisualRig();
@@ -365,26 +401,73 @@ async function boot(): Promise<void> {
   let lightPart = 0;
   let roomPart = 0;
   const showDownload = (label: string) => setProgress(22 + lightPart * 24 + roomPart * 42, label);
-  setProgress(22, 'STREAMING CREATURES & AUDIO...');
+  const onLoftProgress = (evt: ProgressEvent) => {
+    roomPart = Math.min(1, evt.loaded / (evt.total || (phone ? LOFT_PHONE_BYTES : LOFT_BYTES)));
+    showDownload('BUILDING DESIGNER LOFT...');
+  };
+
+  const manifestPromise = fetch('./loft_manifest.json').then((res) => res.json() as Promise<LoftManifest>);
+  const envPromise = hdrLoader.loadAsync('./hdr/env_loft.hdr');
+  const flyPromise = flyRig.load(gltfLoader);
+  const lizardPromise = lizardRig.load(gltfLoader);
+
+  // On phone, fetch loft.phone.glb ArrayBuffer and dynamically import KTX2Loader in parallel before parsing.
+  const loftGltfPromise = phone
+    ? (() => {
+        const ktx2Import = import('three/examples/jsm/loaders/KTX2Loader.js');
+        const fileLoader = new THREE.FileLoader();
+        fileLoader.setResponseType('arraybuffer');
+        const loftBufPromise = fileLoader.loadAsync(phoneCopy('./models/loft.glb'), onLoftProgress);
+        return Promise.all([ktx2Import, loftBufPromise]).then(async ([{ KTX2Loader }, rawBuffer]) => {
+          if (lifecycle.getState().disposed) return null;
+          const ktx2Loader = new KTX2Loader().detectSupport(renderer);
+          ktx2Loader.setWorkerLimit(2);
+          teardown.ktx2Loader = ktx2Loader;
+          gltfLoader.setKTX2Loader(ktx2Loader);
+          return gltfLoader.parseAsync(rawBuffer as ArrayBuffer, './models/');
+        });
+      })()
+    : gltfLoader.loadAsync('./models/loft.glb', onLoftProgress);
+
+  const manifest = await manifestPromise;
+  if (lifecycle.getState().disposed) {
+    void Promise.allSettled([envPromise, loftGltfPromise, flyPromise, lizardPromise]).then(([envRes, loftRes]) => {
+      if (envRes.status === 'fulfilled') envRes.value.dispose();
+      if (loftRes.status === 'fulfilled' && loftRes.value) disposeSceneResources(loftRes.value.scene);
+      disposeSceneResources(flyRig.group);
+      disposeSceneResources(flyRig.trailGroup);
+      disposeSceneResources(lizardRig.group);
+      disposeSceneResources(lizardRig.tongueGroup);
+    });
+    return;
+  }
+
+  if (phone) {
+    for (const [name, url] of Object.entries(manifest.lightmaps)) manifest.lightmaps[name] = phoneCopy(url);
+  }
+
+  // Start async Web Worker bounce lightfield bake and lightmap downloads as soon as the manifest arrives.
+  const bounce = createLoftBounceController(buildLoftBounceScene(manifest));
+  teardown.bounce = bounce;
+
+  setProgress(22, 'STREAMING CREATURES & LIGHTING...');
+  const lightmapsPromise = loadCyclesLightMaps(manifest, renderer.capabilities.getMaxAnisotropy(), (done, total) => {
+    lightPart = done / total;
+    showDownload('LOADING SUNLIT LIGHTING...');
+  });
+
   const [envTexRaw, lightmaps, loftGltf] = await Promise.all([
-    hdrLoader.loadAsync('./hdr/env_loft.hdr'),
-    loadCyclesLightMaps(manifest, renderer.capabilities.getMaxAnisotropy(), (done, total) => {
-      lightPart = done / total;
-      showDownload('LOADING SUNLIT LIGHTING...');
-    }),
-    gltfLoader.loadAsync(phone ? phoneCopy('./models/loft.glb') : './models/loft.glb', (evt) => {
-      roomPart = Math.min(1, evt.loaded / (evt.total || (phone ? LOFT_PHONE_BYTES : LOFT_BYTES)));
-      showDownload('BUILDING DESIGNER LOFT...');
-    }),
-    flyRig.load(gltfLoader),
-    lizardRig.load(gltfLoader),
-    audio.preload(),
+    envPromise,
+    lightmapsPromise,
+    loftGltfPromise,
+    flyPromise,
+    lizardPromise,
   ]);
 
-  if (lifecycle.getState().disposed) {
+  if (lifecycle.getState().disposed || !loftGltf) {
     envTexRaw.dispose();
     for (const tex of Object.values(lightmaps)) tex.dispose();
-    disposeSceneResources(loftGltf.scene);
+    if (loftGltf) disposeSceneResources(loftGltf.scene);
     disposeSceneResources(flyRig.group);
     disposeSceneResources(flyRig.trailGroup);
     disposeSceneResources(lizardRig.group);
@@ -402,16 +485,26 @@ async function boot(): Promise<void> {
   teardown.pmrem = null;
   dracoLoader.dispose();
   teardown.dracoLoader = null;
-  ktx2Loader?.dispose();
+  teardown.ktx2Loader?.dispose();
   teardown.ktx2Loader = null;
 
   const sunDir = new THREE.Vector3(...manifest.sun.direction).normalize();
-  scene.add(createGoldenSkyDome(sunDir));
+  const skyDome = createGoldenSkyDome(sunDir);
+  skyDome.updateMatrixWorld(true);
+  skyDome.matrixAutoUpdate = false;
+  skyDome.matrixWorldAutoUpdate = false;
+  scene.add(skyDome);
 
   const loftRoot = loftGltf.scene;
   loftRoot.name = 'SunlitLoft';
   applyCyclesLightmapsToLoft(loftRoot, manifest, lightmaps);
   if (phone) plainGlass(loftRoot);
+  mergeStaticLoftMeshes(loftRoot);
+  loftRoot.updateMatrixWorld(true);
+  loftRoot.traverse((o) => {
+    o.matrixAutoUpdate = false;
+    o.matrixWorldAutoUpdate = false;
+  });
   scene.add(loftRoot);
 
   // Calibrated real-time golden afternoon sunlight + crisp shadows
@@ -436,6 +529,12 @@ async function boot(): Promise<void> {
   teardown.sunLight = sunLight;
   scene.add(sunLight);
   scene.add(sunLight.target);
+  sunLight.updateMatrixWorld(true);
+  sunLight.target.updateMatrixWorld(true);
+  sunLight.matrixAutoUpdate = false;
+  sunLight.matrixWorldAutoUpdate = false;
+  sunLight.target.matrixAutoUpdate = false;
+  sunLight.target.matrixWorldAutoUpdate = false;
 
   const deskLampLight = new THREE.PointLight(
     new THREE.Color(...manifest.deskLamp.color),
@@ -445,6 +544,9 @@ async function boot(): Promise<void> {
   );
   deskLampLight.position.set(...manifest.deskLamp.position);
   scene.add(deskLampLight);
+  deskLampLight.updateMatrixWorld(true);
+  deskLampLight.matrixAutoUpdate = false;
+  deskLampLight.matrixWorldAutoUpdate = false;
 
   const chandelierLight = new THREE.PointLight(
     new THREE.Color(...manifest.chandelierLight.color),
@@ -454,14 +556,22 @@ async function boot(): Promise<void> {
   );
   chandelierLight.position.set(...manifest.chandelierLight.position);
   scene.add(chandelierLight);
+  chandelierLight.updateMatrixWorld(true);
+  chandelierLight.matrixAutoUpdate = false;
+  chandelierLight.matrixWorldAutoUpdate = false;
 
-  scene.add(new THREE.HemisphereLight(0xfff1dc, 0x7d6348, 0.30));
+  const hemiLight = new THREE.HemisphereLight(0xfff1dc, 0x7d6348, 0.30);
+  scene.add(hemiLight);
+  hemiLight.updateMatrixWorld(true);
+  hemiLight.matrixAutoUpdate = false;
+  hemiLight.matrixWorldAutoUpdate = false;
 
   const atmosphere = createLoftAtmosphere(manifest, renderer.getPixelRatio());
   teardown.atmosphere = atmosphere;
   scene.add(atmosphere.group);
 
   const interactables = new LoftInteractablesVisuals();
+  teardown.interactables = interactables;
   scene.add(interactables.group);
   scene.add(flyRig.group);
   scene.add(flyRig.trailGroup);
@@ -489,6 +599,9 @@ async function boot(): Promise<void> {
   const input = new FlyInputController(canvas);
   teardown.input = input;
 
+  // Stream MP3s in the background while shaders warm up so audio never delays first paint.
+  void audio.preload();
+
   // Build every shader and draw everything once behind the loading screen, also what is hidden or out of view. The
   // first seconds of a flight then never wait for a material or a picture.
   if (!lifecycle.getState().contextLost) {
@@ -502,11 +615,15 @@ async function boot(): Promise<void> {
     });
     if (lifecycle.getState().disposed) return;
     if (!lifecycle.getState().contextLost) {
+      if (phone) {
+        // Phones reload on webglcontextrestored, so CPU backing buffers for uploaded KTX2/lightmap textures can be freed.
+        releaseUploadedTextureCpuMemory(loftRoot, lightmaps);
+      }
       post.render({ time: 0, dt: 0.016, dashAmount: 0, danger: 0, targetExposure: 1.18 });
     }
   }
 
-  installTouchControls({
+  teardown.touchControls = installTouchControls({
     fly: (strafe, forward) => input.setStick(strafe, forward),
     look: (dx, dy) => input.addTouchLook(dx, dy),
     dash: () => input.queueDash(),
@@ -565,6 +682,7 @@ async function boot(): Promise<void> {
     modalBadge.classList.remove('caught', 'escaped');
     reticle.classList.add('hidden');
     waypointPip.classList.add('hidden');
+    resetHudCache();
 
     // After a flight the big button already starts the next one.
     modalRetryBtn.classList.toggle('hidden', kind !== 'paused');
@@ -628,6 +746,7 @@ async function boot(): Promise<void> {
     markedSnack = null;
     mark = null;
     lastSnackPipSig = '';
+    resetHudCache();
     titleOverlay.classList.add('hidden');
     modalOverlay.classList.add('hidden');
     hud.classList.remove('hidden');
@@ -659,6 +778,7 @@ async function boot(): Promise<void> {
     waypointPip.classList.add('hidden');
     modalOverlay.classList.add('hidden');
     titleOverlay.classList.remove('hidden');
+    resetHudCache();
     syncLabels();
   };
 
@@ -682,13 +802,14 @@ async function boot(): Promise<void> {
     if (screenState === 'playing') togglePause();
   };
   let mouseWasLocked = false;
-  document.addEventListener('pointerlockchange', () => {
+  const onPointerLockChange = () => {
     const locked = document.pointerLockElement === canvas;
     if (mouseWasLocked && !locked && !touch && screenState === 'playing') togglePause();
     mouseWasLocked = locked;
-  });
-
-  window.addEventListener('pointerdown', (e) => useTouch(e.pointerType === 'touch'), true);
+  };
+  const onGlobalPointerDown = (e: PointerEvent) => useTouch(e.pointerType === 'touch');
+  document.addEventListener('pointerlockchange', onPointerLockChange);
+  window.addEventListener('pointerdown', onGlobalPointerDown, true);
 
   // Wire Buttons
   document.querySelectorAll<HTMLButtonElement>('.mode-btn').forEach((btn) => {
@@ -735,7 +856,7 @@ async function boot(): Promise<void> {
     }
   });
 
-  window.addEventListener('keydown', (e) => {
+  const onGlobalKeyDown = (e: KeyboardEvent) => {
     if (e.repeat) return;
     if (touch && /^(Key[WASDQE]|Arrow|Space|Shift)/.test(e.code)) useTouch(false);
     if (screenState === 'title') {
@@ -760,18 +881,30 @@ async function boot(): Promise<void> {
       audio.setMuted(!audio.isMuted());
       syncLabels();
     }
-  });
+  };
+  window.addEventListener('keydown', onGlobalKeyDown);
 
-  window.addEventListener('resize', () => {
+  const onResize = () => {
     if (lifecycle.getState().disposed) return;
+    viewportW = window.innerWidth;
+    viewportH = window.innerHeight;
     const pr = pixelRatio();
-    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.aspect = viewportW / viewportH;
     camera.updateProjectionMatrix();
     renderer.setPixelRatio(pr);
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    post.setSize(window.innerWidth, window.innerHeight, pr);
-    waypointName = ''; // Its size may have changed with the layout.
-  });
+    renderer.setSize(viewportW, viewportH);
+    post.setSize(viewportW, viewportH, pr);
+    waypointHalfCache.clear();
+    resetHudCache();
+  };
+  window.addEventListener('resize', onResize);
+
+  detachGlobalListeners = () => {
+    document.removeEventListener('pointerlockchange', onPointerLockChange);
+    window.removeEventListener('pointerdown', onGlobalPointerDown, true);
+    window.removeEventListener('keydown', onGlobalKeyDown);
+    window.removeEventListener('resize', onResize);
+  };
 
   // The camera glides to where a flight ends, so the player sees where Rex was, or the way out.
   const viewTarget = new THREE.Vector3();
@@ -782,6 +915,7 @@ async function boot(): Promise<void> {
     camera.getWorldDirection(viewTarget).multiplyScalar(2.2).add(camera.position);
     reticle.classList.add('hidden');
     waypointPip.classList.add('hidden');
+    resetHudCache();
   };
   const glideTo = (x: number, y: number, z: number, at: Vec3Tuple, share: number) => {
     camera.position.lerp(endCam.set(x, y, z), share);
@@ -874,21 +1008,78 @@ async function boot(): Promise<void> {
     }
   };
 
-  // Update clean diegetic HUD + screen-space waypoint pip
+  // Update clean diegetic HUD + GPU-composited screen-space waypoint pip (memoized to avoid 60Hz DOM churn)
   const tmpProj = new THREE.Vector3();
-  let waypointName = '';
-  let waypointHalf = 60;
+  const waypointHalfCache = new Map<string, number>();
   let markedSnack: SnackItem | null = null;
   let mark: { name: string; position: Vec3Tuple } | null = null;
   let markSwapAt = 0;
   let rexOnScreen = true;
   let arrowTurn = 0;
+
+  const hudCache = {
+    modeTag: '',
+    snacksLabel: '',
+    objectiveEscapeReady: null as boolean | null,
+    timerTenths: -1,
+    score: -1,
+    combo: -1,
+    threatClass: '' as '' | 'safe' | 'near' | 'strike',
+    threatTextKey: '',
+    warnActive: null as boolean | null,
+    arrowHidden: null as boolean | null,
+    arrowStrike: null as boolean | null,
+    arrowTurnStr: '',
+    staminaStr: '',
+    touchDashNow: null as boolean | null,
+    calloutActive: null as boolean | null,
+    calloutGreen: null as boolean | null,
+    mouseHintHidden: null as boolean | null,
+    pipTransform: '',
+    pipEscape: null as boolean | null,
+    pipHidden: null as boolean | null,
+    pipLabelKey: '',
+  };
+
+  function resetHudCache(): void {
+    hudCache.modeTag = '';
+    hudCache.snacksLabel = '';
+    hudCache.objectiveEscapeReady = null;
+    hudCache.timerTenths = -1;
+    hudCache.score = -1;
+    hudCache.combo = -1;
+    hudCache.threatClass = '';
+    hudCache.threatTextKey = '';
+    hudCache.warnActive = null;
+    hudCache.arrowHidden = null;
+    hudCache.arrowStrike = null;
+    hudCache.arrowTurnStr = '';
+    hudCache.staminaStr = '';
+    hudCache.touchDashNow = null;
+    hudCache.calloutActive = null;
+    hudCache.calloutGreen = null;
+    hudCache.mouseHintHidden = null;
+    hudCache.pipTransform = '';
+    hudCache.pipEscape = null;
+    hudCache.pipHidden = null;
+    hudCache.pipLabelKey = '';
+  }
+
   const updateHud = (dt: number) => {
-    hudModeTag.textContent = sim.stats.mode === 'escape' ? 'ESCAPE RUN' : 'ENDLESS SWARM';
-    hudSnacksLabel.textContent =
+    const modeTagText = sim.stats.mode === 'escape' ? 'ESCAPE RUN' : 'ENDLESS SWARM';
+    if (modeTagText !== hudCache.modeTag) {
+      hudCache.modeTag = modeTagText;
+      hudModeTag.textContent = modeTagText;
+    }
+
+    const snacksLabelText =
       sim.stats.mode === 'escape'
         ? `SNACKS ${sim.stats.snacksEaten} / ${sim.stats.snacksRequired}`
         : `SNACKS ${sim.stats.snacksEaten}`;
+    if (snacksLabelText !== hudCache.snacksLabel) {
+      hudCache.snacksLabel = snacksLabelText;
+      hudSnacksLabel.textContent = snacksLabelText;
+    }
 
     // Diff snack pips cleanly so DOM only mutates on snack eat
     const pipSig = `${sim.stats.mode}:${sim.stats.snacksEaten}:${sim.stats.snacksRequired}`;
@@ -905,74 +1096,151 @@ async function boot(): Promise<void> {
       }
     }
 
-    if (sim.stats.mode === 'escape' && sim.stats.windowUnlocked) {
+    const escapeReady = sim.stats.mode === 'escape' && sim.stats.windowUnlocked;
+    if (escapeReady) {
       setLabel(hudObjective, 'WINDOW OPEN! Dash out into the sunlight!');
-      hudObjective.classList.add('escape-ready');
     } else if (sim.stats.mode === 'escape') {
       const left = Math.max(0, sim.stats.snacksRequired - sim.stats.snacksEaten);
       setLabel(hudObjective, `Eat ${left} more sugar snack${left === 1 ? '' : 's'} to unlock the window!`);
-      hudObjective.classList.remove('escape-ready');
     } else {
       setLabel(hudObjective, `Dodge ${REMIX.hunter.name}’s sticky ${WEAPON} for ×${REMIX.score.maxCombo} combo bonuses!`);
-      hudObjective.classList.remove('escape-ready');
+    }
+    if (escapeReady !== hudCache.objectiveEscapeReady) {
+      hudCache.objectiveEscapeReady = escapeReady;
+      hudObjective.classList.toggle('escape-ready', escapeReady);
     }
 
-    hudTimer.textContent = formatTime(sim.stats.elapsedSec);
-    hudScore.textContent = `${sim.stats.score.toLocaleString()} PTS`;
-    hudCombo.classList.toggle('hidden', sim.stats.combo <= 1);
-    if (sim.stats.combo > 1) hudCombo.textContent = `×${sim.stats.combo}`;
+    const timerTenths = Math.round(Math.max(0, sim.stats.elapsedSec) * 10);
+    if (timerTenths !== hudCache.timerTenths) {
+      hudCache.timerTenths = timerTenths;
+      hudTimer.textContent = formatTime(timerTenths / 10);
+    }
 
-    // Crisp predator threat badge
+    if (sim.stats.score !== hudCache.score) {
+      hudCache.score = sim.stats.score;
+      hudScore.textContent = `${sim.stats.score.toLocaleString()} PTS`;
+    }
+
+    if (sim.stats.combo !== hudCache.combo) {
+      hudCache.combo = sim.stats.combo;
+      hudCombo.classList.toggle('hidden', sim.stats.combo <= 1);
+      if (sim.stats.combo > 1) hudCombo.textContent = `×${sim.stats.combo}`;
+    }
+
+    // Crisp predator threat badge (transition class only when state actually changes)
     const liz = sim.lizard;
     const isAiming = liz.aiState === 'AIM_LOCK' || liz.aiState === 'TONGUE_EXTEND';
-    hudThreat.classList.remove('safe', 'near', 'strike');
+    let nextThreatClass: 'safe' | 'near' | 'strike';
+    let threatKey: string;
+    let threatText: string;
+    let threatKind: string;
     if (screenState === 'escaped') {
-      hudThreat.classList.add('safe');
-      setLabel(hudThreatText, `${HUNTER} WATCHES YOU GO`, 'gone');
+      nextThreatClass = 'safe';
+      threatKind = 'gone';
+      threatKey = 'gone';
+      threatText = `${HUNTER} WATCHES YOU GO`;
     } else if (isAiming) {
-      hudThreat.classList.add('strike');
-      setLabel(hudThreatText, touch ? `${WEAPON.toUpperCase()} LOCK! TAP DASH!` : `${WEAPON.toUpperCase()} LOCK! PRESS SHIFT!`, 'strike');
+      nextThreatClass = 'strike';
+      threatKind = 'strike';
+      threatKey = touch ? 'strike:t' : 'strike:k';
+      threatText = touch ? `${WEAPON.toUpperCase()} LOCK! TAP DASH!` : `${WEAPON.toUpperCase()} LOCK! PRESS SHIFT!`;
     } else if (sim.waiting) {
-      hudThreat.classList.add('safe');
-      setLabel(hudThreatText, `${HUNTER} IS WATCHING YOU`, 'waiting');
-    } else if (liz.distToFly < 3.4) {
-      hudThreat.classList.add('near');
-      setLabel(hudThreatText, `${HUNTER} CLOSING IN · ${liz.distToFly.toFixed(1)}M`, 'near');
+      nextThreatClass = 'safe';
+      threatKind = 'waiting';
+      threatKey = 'waiting';
+      threatText = `${HUNTER} IS WATCHING YOU`;
     } else {
-      hudThreat.classList.add('safe');
-      setLabel(hudThreatText, `${HUNTER} STALKING · ${liz.distToFly.toFixed(1)}M`, 'safe');
+      const distTenths = Math.round(liz.distToFly * 10);
+      if (liz.distToFly < 3.4) {
+        nextThreatClass = 'near';
+        threatKind = 'near';
+        threatKey = `near:${distTenths}`;
+        threatText = `${HUNTER} CLOSING IN · ${(distTenths / 10).toFixed(1)}M`;
+      } else {
+        nextThreatClass = 'safe';
+        threatKind = 'safe';
+        threatKey = `safe:${distTenths}`;
+        threatText = `${HUNTER} STALKING · ${(distTenths / 10).toFixed(1)}M`;
+      }
+    }
+    if (nextThreatClass !== hudCache.threatClass) {
+      if (hudCache.threatClass) {
+        hudThreat.classList.remove(hudCache.threatClass);
+      } else {
+        hudThreat.classList.remove('safe', 'near', 'strike');
+      }
+      hudThreat.classList.add(nextThreatClass);
+      hudCache.threatClass = nextThreatClass;
+    }
+    if (threatKey !== hudCache.threatTextKey) {
+      hudCache.threatTextKey = threatKey;
+      setLabel(hudThreatText, threatText, threatKind);
     }
 
-    reticleWarnRing.classList.toggle('active', isAiming);
+    if (isAiming !== hudCache.warnActive) {
+      hudCache.warnActive = isAiming;
+      reticleWarnRing.classList.toggle('active', isAiming);
+    }
 
     // Most strikes start behind the player, so an arrow shows which way to turn to see him.
     tmpProj.set(...liz.mouthPos).project(camera);
     rexOnScreen = Math.abs(tmpProj.x) < 1 && Math.abs(tmpProj.y) < 1 && tmpProj.z < 1;
     const pointAtRex = screenState === 'playing' && !sim.waiting && !rexOnScreen && (isAiming || liz.distToFly < 3.4);
+    const arrowHidden = !pointAtRex;
     if (pointAtRex) {
       const { right, up } = turnToSee(sim.fly.yaw, sim.fly.pitch, sim.fly.position, liz.mouthPos);
       const off = Math.atan2(right, up) - arrowTurn;
-      const share = rexArrow.classList.contains('hidden') ? 1 : 1 - Math.exp(-14 * dt);
+      const share = hudCache.arrowHidden !== false ? 1 : 1 - Math.exp(-14 * dt);
       arrowTurn += Math.atan2(Math.sin(off), Math.cos(off)) * share;
-      rexArrow.style.transform = `rotate(${arrowTurn.toFixed(3)}rad)`;
-      rexArrow.classList.toggle('strike', isAiming);
+      const nextArrowTurnStr = arrowTurn.toFixed(3);
+      if (nextArrowTurnStr !== hudCache.arrowTurnStr) {
+        hudCache.arrowTurnStr = nextArrowTurnStr;
+        rexArrow.style.transform = `rotate(${nextArrowTurnStr}rad)`;
+      }
+      if (isAiming !== hudCache.arrowStrike) {
+        hudCache.arrowStrike = isAiming;
+        rexArrow.classList.toggle('strike', isAiming);
+      }
     }
-    rexArrow.classList.toggle('hidden', !pointAtRex);
-    staminaFill.style.transform = `scaleX(${sim.fly.stamina.toFixed(3)})`;
-    touchDashFill.style.transform = `scaleY(${sim.fly.stamina.toFixed(3)})`;
-    touchDash.classList.toggle('now', isAiming && sim.fly.stamina >= FLY_DASH_COST);
+    if (arrowHidden !== hudCache.arrowHidden) {
+      hudCache.arrowHidden = arrowHidden;
+      rexArrow.classList.toggle('hidden', arrowHidden);
+    }
+
+    const staminaStr = sim.fly.stamina.toFixed(3);
+    if (staminaStr !== hudCache.staminaStr) {
+      hudCache.staminaStr = staminaStr;
+      staminaFill.style.transform = `scaleX(${staminaStr})`;
+      touchDashFill.style.transform = `scaleY(${staminaStr})`;
+    }
+    const dashNow = isAiming && sim.fly.stamina >= FLY_DASH_COST;
+    if (dashNow !== hudCache.touchDashNow) {
+      hudCache.touchDashNow = dashNow;
+      touchDash.classList.toggle('now', dashNow);
+    }
+
     if (calloutUntil === Infinity && !sim.waiting) {
       showCallout(sim.stats.mode === 'escape' ? `EAT ${sim.stats.snacksRequired} SNACKS. DODGE ${HUNTER}!` : `EAT ALL YOU CAN. DODGE ${HUNTER}!`, false, 2.5);
     }
 
     const calloutActive = elapsedClock < calloutUntil && calloutText.length > 0;
-    hudCallout.classList.toggle('hidden', !calloutActive);
+    if (calloutActive !== hudCache.calloutActive) {
+      hudCache.calloutActive = calloutActive;
+      hudCallout.classList.toggle('hidden', !calloutActive);
+    }
     if (calloutActive) {
       setLabel(hudCalloutText, calloutText);
-      hudCallout.classList.toggle('green', calloutGreen);
+      if (calloutGreen !== hudCache.calloutGreen) {
+        hudCache.calloutGreen = calloutGreen;
+        hudCallout.classList.toggle('green', calloutGreen);
+      }
     }
 
-    mouseLockHint.classList.toggle('hidden', touch || sim.waiting || screenState !== 'playing' || input.isPointerLocked() || Boolean(qaCameraOverride));
+    const hideMouseHint = touch || sim.waiting || screenState !== 'playing' || input.isPointerLocked() || Boolean(qaCameraOverride);
+    if (hideMouseHint !== hudCache.mouseHintHidden) {
+      hudCache.mouseHintHidden = hideMouseHint;
+      mouseLockHint.classList.toggle('hidden', hideMouseHint);
+    }
 
     // Screen-space objective pip: points to the Escape Window if unlocked, else to a snack Rex is not sitting beside.
     // It fades out before it moves to another target.
@@ -997,32 +1265,54 @@ async function boot(): Promise<void> {
       );
       tmpProj.set(targetPos[0], targetPos[1] + 0.22, targetPos[2]).project(camera);
       const behind = tmpProj.z > 1.0;
-      let sx = (tmpProj.x * 0.5 + 0.5) * window.innerWidth;
-      let sy = (-tmpProj.y * 0.5 + 0.5) * window.innerHeight;
+      let sx = (tmpProj.x * 0.5 + 0.5) * viewportW;
+      let sy = (-tmpProj.y * 0.5 + 0.5) * viewportH;
       if (behind) {
-        sx = window.innerWidth - sx;
-        sy = window.innerHeight - 64;
+        sx = viewportW - sx;
+        sy = viewportH - 64;
       }
-      if (waypointName !== targetName) {
-        waypointName = targetName;
+
+      const distTenths = Math.round(dist * 10);
+      const pipLabelKey = `${targetName}:${distTenths}`;
+      let waypointHalf = waypointHalfCache.get(targetName);
+      if (waypointHalf === undefined) {
         waypointLabel.textContent = `${targetName} · 0.0M`;
+        hudCache.pipLabelKey = `${targetName}:0`;
         waypointHalf = waypointPip.offsetWidth / 2;
+        waypointHalfCache.set(targetName, waypointHalf);
       }
+      if (pipLabelKey !== hudCache.pipLabelKey) {
+        hudCache.pipLabelKey = pipLabelKey;
+        waypointLabel.textContent = `${targetName} · ${(distTenths / 10).toFixed(1)}M`;
+      }
+
       // Whole on screen, below the readouts and above the thumbs.
-      const small = window.innerWidth <= 640 || window.innerHeight <= 480;
+      const small = viewportW <= 640 || viewportH <= 480;
       const padX = waypointHalf + 8;
-      sx = Math.max(padX, Math.min(window.innerWidth - padX, sx));
-      const short = window.innerHeight <= 300;
-      const byThumb = touch && (sx - waypointHalf < (short ? 106 : 126) || sx + waypointHalf > window.innerWidth - (short ? 90 : 108));
+      sx = Math.max(padX, Math.min(viewportW - padX, sx));
+      const short = viewportH <= 300;
+      const byThumb = touch && (sx - waypointHalf < (short ? 106 : 126) || sx + waypointHalf > viewportW - (short ? 90 : 108));
       const top = short ? 113 : small ? 122 : sx < 300 + padX ? 156 : 66;
-      const bottom = window.innerHeight - (byThumb ? (short ? 112 : 150) : small ? 34 : 110);
+      const bottom = viewportH - (byThumb ? (short ? 112 : 150) : small ? 34 : 110);
       sy = Math.max(top, Math.min(bottom, sy));
-      waypointPip.style.left = `${sx.toFixed(1)}px`;
-      waypointPip.style.top = `${sy.toFixed(1)}px`;
-      waypointPip.classList.toggle('escape', targetPos === ESCAPE_WINDOW_POS);
-      waypointPip.classList.toggle('hidden', markSwapAt > 0);
-      waypointLabel.textContent = `${targetName} · ${dist.toFixed(1)}M`;
-    } else {
+
+      const nextPipTransform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      if (nextPipTransform !== hudCache.pipTransform) {
+        hudCache.pipTransform = nextPipTransform;
+        waypointPip.style.transform = nextPipTransform;
+      }
+      const pipEscape = targetPos === ESCAPE_WINDOW_POS;
+      if (pipEscape !== hudCache.pipEscape) {
+        hudCache.pipEscape = pipEscape;
+        waypointPip.classList.toggle('escape', pipEscape);
+      }
+      const pipHidden = markSwapAt > 0;
+      if (pipHidden !== hudCache.pipHidden) {
+        hudCache.pipHidden = pipHidden;
+        waypointPip.classList.toggle('hidden', pipHidden);
+      }
+    } else if (hudCache.pipHidden !== true) {
+      hudCache.pipHidden = true;
       waypointPip.classList.add('hidden');
     }
   };
@@ -1043,6 +1333,7 @@ async function boot(): Promise<void> {
         hud.classList.toggle('hidden', screenState === 'title');
         reticle.classList.toggle('hidden', screenState !== 'playing');
         hudControlsStrip.classList.remove('hidden');
+        resetHudCache();
         return;
       }
       qaCameraOverride = { pos, target, fov };
@@ -1052,6 +1343,25 @@ async function boot(): Promise<void> {
       waypointPip.classList.add('hidden');
       hudControlsStrip.classList.add('hidden');
       mouseLockHint.classList.add('hidden');
+      resetHudCache();
+    },
+    getRenderStats: () => {
+      let loftMeshes = 0;
+      let loftShadowCasters = 0;
+      loftRoot.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          loftMeshes++;
+          if (o.castShadow) loftShadowCasters++;
+        }
+      });
+      return {
+        phone,
+        loftMeshes,
+        loftShadowCasters,
+        render: { ...renderer.info.render },
+        memory: { ...renderer.info.memory },
+        programs: renderer.info.programs?.length ?? 0,
+      };
     },
     getState: () => {
       camera.updateMatrixWorld();
@@ -1200,8 +1510,11 @@ async function boot(): Promise<void> {
     }
 
     if (qaCameraOverride) {
-      camera.fov = qaCameraOverride.fov ?? 60;
-      camera.updateProjectionMatrix();
+      const nextFov = qaCameraOverride.fov ?? 60;
+      if (camera.fov !== nextFov) {
+        camera.fov = nextFov;
+        camera.updateProjectionMatrix();
+      }
       camera.position.set(...qaCameraOverride.pos);
       camera.lookAt(...qaCameraOverride.target);
       flyRig.update(sim.fly, elapsedClock, true);
@@ -1226,9 +1539,12 @@ async function boot(): Promise<void> {
       sim.lizard.mouthPos = computeMouthPos(sim.lizard.position, sim.lizard.yaw);
 
       // On a tall screen the card covers the lower half, so Rex moves up and to the middle.
-      const tall = window.innerWidth < window.innerHeight;
-      camera.fov = tall ? 62 : 54;
-      camera.updateProjectionMatrix();
+      const tall = viewportW < viewportH;
+      const titleFov = tall ? 62 : 54;
+      if (camera.fov !== titleFov) {
+        camera.fov = titleFov;
+        camera.updateProjectionMatrix();
+      }
       // Left side frames the BUZZ OUT title card cleanly; right side frames Rex + hovering fly + croissant + sunlit windows!
       camera.position.set(0.35 + Math.sin(t * 0.45) * 0.14, 1.50 + Math.cos(t * 0.55) * 0.05, 2.55);
       if (tall) camera.lookAt(1.42, 0.42, 1.1);
@@ -1263,8 +1579,10 @@ async function boot(): Promise<void> {
         const sideYaw = liz.yaw + 0.55;
         glideTo(m[0] + Math.sin(sideYaw) * 0.95, m[1] + 0.36, m[2] + Math.cos(sideYaw) * 0.95, [m[0], m[1] + 0.04, m[2]], 1 - Math.exp(-12 * dt));
         smoothFov += (56 - smoothFov) * Math.min(1, dt * 6);
-        camera.fov = smoothFov;
-        camera.updateProjectionMatrix();
+        if (Math.abs(camera.fov - smoothFov) > 0.05) {
+          camera.fov = smoothFov;
+          camera.updateProjectionMatrix();
+        }
         flyRig.update(sim.fly, elapsedClock, true);
       } else if (screenState === 'escaped') {
         // Stay at the window and watch the fly get out.

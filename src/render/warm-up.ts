@@ -77,13 +77,25 @@ export async function warmUp({
   // Only the thing in turn and the lights are on this layer. With other lights it would need other shaders.
   const LAYER = 31;
   const lights: THREE.Object3D[] = [];
+  const shadowLights: Array<{ light: THREE.Light & { shadow: THREE.LightShadow }; mask: number }> = [];
   scene.traverse((o) => {
-    if ((o as THREE.Light).isLight) lights.push(o);
+    if ((o as THREE.Light).isLight) {
+      lights.push(o);
+      const light = o as THREE.Light & { shadow?: THREE.LightShadow };
+      if (light.castShadow && light.shadow?.camera) {
+        shadowLights.push({
+          light: light as THREE.Light & { shadow: THREE.LightShadow },
+          mask: light.shadow.camera.layers.mask,
+        });
+      }
+    }
   });
   const mask = camera.layers.mask;
+  const prevShadowAutoUpdate = renderer.shadowMap.autoUpdate;
   let done = 0;
   let start = performance.now();
   for (const light of lights) light.layers.enable(LAYER);
+  renderer.shadowMap.autoUpdate = false;
   try {
     for (const thing of things.values()) {
       const hidden: THREE.Object3D[] = [];
@@ -97,12 +109,19 @@ export async function warmUp({
       thing.frustumCulled = false;
       thing.layers.enable(LAYER);
       camera.layers.set(LAYER);
+      if (thing.castShadow) {
+        for (const s of shadowLights) s.light.shadow.camera.layers.set(LAYER);
+        renderer.shadowMap.needsUpdate = true;
+      } else {
+        renderer.shadowMap.needsUpdate = false;
+      }
       renderer.setRenderTarget(target);
       try {
         renderer.render(scene, camera);
       } finally {
         renderer.setRenderTarget(before);
         camera.layers.mask = mask;
+        for (const s of shadowLights) s.light.shadow.camera.layers.mask = s.mask;
         thing.layers.disable(LAYER);
         thing.frustumCulled = culled;
         for (const o of hidden) o.visible = false;
@@ -116,6 +135,9 @@ export async function warmUp({
       }
     }
   } finally {
+    renderer.shadowMap.autoUpdate = prevShadowAutoUpdate;
+    for (const s of shadowLights) s.light.shadow.camera.layers.mask = s.mask;
+    renderer.shadowMap.needsUpdate = true;
     for (const light of lights) light.layers.disable(LAYER);
   }
 }

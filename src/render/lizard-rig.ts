@@ -54,7 +54,6 @@ export class LizardVisualRig {
   private readonly tmpEnd = new THREE.Vector3();
   private readonly tmpDir = new THREE.Vector3();
   private readonly tmpUp = new THREE.Vector3(0, 1, 0);
-  private readonly tmpEyeWorld = new THREE.Vector3();
   private readonly tmpFlyVec = new THREE.Vector3();
 
   constructor() {
@@ -99,7 +98,9 @@ export class LizardVisualRig {
     // Subtle shimmering predator lock-on sightline during final AIM_LOCK crouch so player can ALWAYS read the strike!
     this.aimLinePos = new Float32Array(6);
     const aimGeom = new THREE.BufferGeometry();
-    aimGeom.setAttribute('position', new THREE.BufferAttribute(this.aimLinePos, 3));
+    const aimPosAttr = new THREE.BufferAttribute(this.aimLinePos, 3);
+    aimPosAttr.setUsage(THREE.DynamicDrawUsage);
+    aimGeom.setAttribute('position', aimPosAttr);
     this.aimLineMat = new THREE.LineBasicMaterial({
       color: REMIX.hunter.aimLineColor,
       transparent: true,
@@ -110,7 +111,12 @@ export class LizardVisualRig {
     this.aimLine = new THREE.Line(aimGeom, this.aimLineMat);
     this.aimLine.frustumCulled = false;
     this.aimLine.visible = false;
+    this.aimLine.matrixAutoUpdate = false;
+    this.aimLine.matrixWorldAutoUpdate = false;
     this.tongueGroup.add(this.aimLine);
+    // tongueGroup stays at identity; keep matrixWorldAutoUpdate = true so moving tongueShaft/tongueTipBulb update.
+    this.tongueGroup.updateMatrixWorld(true);
+    this.tongueGroup.matrixAutoUpdate = false;
   }
 
   async load(loader: GLTFLoader): Promise<void> {
@@ -125,6 +131,7 @@ export class LizardVisualRig {
         const mats = Array.isArray(o.material) ? o.material : [o.material];
         for (const m of mats) {
           if (m instanceof THREE.MeshStandardMaterial) {
+            m.side = THREE.FrontSide;
             if (m.name.includes('Liz_Throat')) {
               this.throatMat = m;
             }
@@ -223,13 +230,10 @@ export class LizardVisualRig {
     this.threatLight.intensity = aiming ? 0.8 + state.aimLockProgress * 2.4 : striking ? 2.2 : 0.0;
 
     // 5. Independently Swiveling Golden Turret Eyes locking straight onto the fly!
-    this.group.updateMatrixWorld(true);
+    // Object3D.lookAt() updates only the ancestor chain (group -> body -> head -> eye), avoiding a 47-node traverse.
     this.tmpFlyVec.set(flyPos[0], flyPos[1], flyPos[2]);
-    for (const eye of [p.eyeL, p.eyeR]) {
-      if (!eye) continue;
-      eye.getWorldPosition(this.tmpEyeWorld);
-      eye.lookAt(this.tmpFlyVec);
-    }
+    if (p.eyeL) p.eyeL.lookAt(this.tmpFlyVec);
+    if (p.eyeR) p.eyeR.lookAt(this.tmpFlyVec);
 
     // 6. Four Sprawled Scrambling Gecko Limbs (diagonal reptile trot!)
     const stride = moving ? 0.62 : 0.0;
