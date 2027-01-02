@@ -109,7 +109,7 @@ export async function warmUp({
       thing.frustumCulled = false;
       thing.layers.enable(LAYER);
       camera.layers.set(LAYER);
-      if (thing.castShadow) {
+      if (thing.castShadow || done === 0) {
         for (const s of shadowLights) s.light.shadow.camera.layers.set(LAYER);
         renderer.shadowMap.needsUpdate = true;
       } else {

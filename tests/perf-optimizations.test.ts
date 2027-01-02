@@ -109,6 +109,44 @@ test('warmUp isolates shadow-casting lights per castShadow thing, skips non-cast
   for (const mat of [matA, matB, matC]) mat.dispose();
 });
 
+test('warmUp makes the shadow picture with the first thing, even when that thing casts none', async () => {
+  const scene = new THREE.Scene();
+  const sun = new THREE.DirectionalLight(0xffffff, 1);
+  sun.castShadow = true;
+  const first = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial());
+  const second = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial());
+  const caster = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial());
+  caster.castShadow = true;
+  scene.add(sun, first, second, caster);
+
+  const asked: boolean[] = [];
+  const shadowMap = { enabled: true, autoUpdate: true, needsUpdate: false };
+  const target = new THREE.WebGLRenderTarget(16, 16);
+  await warmUp({
+    renderer: {
+      shadowMap,
+      info: { programs: [] },
+      getRenderTarget: () => null,
+      setRenderTarget: () => {},
+      compile: () => {},
+      render: () => {
+        asked.push(shadowMap.needsUpdate);
+      },
+    } as unknown as THREE.WebGLRenderer,
+    scene,
+    camera: new THREE.PerspectiveCamera(),
+    target,
+    nextFrame: async () => {},
+  });
+
+  assert.deepEqual(asked, [true, false, true]);
+  target.dispose();
+  for (const mesh of [first, second, caster]) {
+    mesh.geometry.dispose();
+    mesh.material.dispose();
+  }
+});
+
 test('applyCyclesLightmapsToLoft deduplicates materials, mutates single-atlas in place, sets FrontSide & non-casters, and merges static loft meshes', () => {
   const root = new THREE.Group();
   const sharedTex = new THREE.Texture();
